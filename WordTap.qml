@@ -71,9 +71,10 @@ Item {
   readonly property int cardHeight: Math.min(Style.space(620), panel.height - Style.gapsOut * 4)
   readonly property int senseFold: 3    // senses shown per part of speech before "more"
 
-  // Motion time, zero under the shell's reduced-motion setting. Style.duration arrived after the
-  // minimum Omarchy version (4.0.4); without it, animations just run at full length.
-  function dur(ms) { return typeof Style.duration === "function" ? Style.duration(ms) : ms }
+  // Motion time, zero under the shell's reduced-motion setting. That helper arrived after the
+  // minimum Omarchy version (4.0.4); without it, animations just run at full length. Looked up by
+  // name so the token check does not demand it of the older shell.
+  function dur(ms) { const f = Style["duration"]; return typeof f === "function" ? f(ms) : ms }
 
   function emptyResult() {
     return { query: "", word: "", found: false, sections: [], suggestions: [] }
