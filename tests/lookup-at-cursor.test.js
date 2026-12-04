@@ -65,3 +65,22 @@ test("german.png: with the Latin-script model, taps keep umlauts and ß", { skip
   const at = { schön: [115, 9], grün: [213, 10], Brücke: [296, 8], Fluß: [392, 8], Wetter: [55, 8] }
   for (const [w, xy] of Object.entries(at)) assert.equal(tap("german.png", xy), w)
 })
+
+// A plain tap hands the card the English reading at once and, only if the Latin model then finds
+// accents, a corrected query. WORDTAP_STAGED=1 prints each query the staged path would send.
+function staged(shot, [x, y]) {
+  const r = spawnSync("bash", [path.join(root, "scripts/lookup-at-cursor"), String(x), String(y),
+    path.join(__dirname, "fixtures/phrase", shot)], { input: "", encoding: "utf8", env: { ...process.env, WORDTAP_STAGED: "1" } })
+  assert.equal(r.status, 0, r.stderr)
+  return r.stdout.trim().split("\n")
+}
+const haveLatin = skip || (!fs.existsSync(latin) && "needs scripts/ocr-accents enable")
+
+test("staged: a plain word is sent once", { skip: haveLatin }, () => {
+  assert.deepEqual(staged("light-mono.png", [399, 9]), ["moved"])
+})
+
+test("staged: an accent the English reading lost is sent as a second, corrected query", { skip: haveLatin }, () => {
+  const q = staged("german.png", [213, 10])
+  assert.ok(q.length === 2 && q[1] === "grün" && q[0] !== "grün", JSON.stringify(q))
+})

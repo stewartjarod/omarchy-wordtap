@@ -15,6 +15,7 @@
 #
 # Requires: grim, imagemagick (magick), tesseract + tesseract-data-eng, wl-paste, jq, iconv.
 set -uo pipefail
+ARGC=$#
 # A UTF-8 locale, whatever the user's, so awk compares "Hôtel" letter by letter.
 export LC_ALL=C.UTF-8
 umask 077   # the screenshot and OCR files are ours alone
@@ -121,33 +122,6 @@ else
 fi
 langs=("${langs[@]:0:4}"); (( ${#langs[@]} )) || langs=(eng)
 
-# Two readings, in parallel, each in every language. Plain: inverted for dark themes, since
-# Tesseract wants dark text on light. Local: each pixel's distance from its neighbourhood's
-# median, which reads text of either polarity, so it also gets highlighted text that is
-# inverted against the rest.
-mean="$(magick "$tmp/shot.png" -colorspace gray -format '%[fx:mean]' info:)"
-negate=(); awk -v m="$mean" 'BEGIN { exit !(m < 0.5) }' && negate=(-negate)
-magick "$tmp/shot.png" -colorspace gray "${negate[@]}" -resize "$(( W * SCALE ))x$(( H * SCALE ))!" "$tmp/plain.png"
-magick "$tmp/shot.png" -colorspace gray \( +clone -statistic median 11x11 \) -compose difference -composite \
-  -auto-level -negate -resize "$(( W * SCALE ))x$(( H * SCALE ))!" "$tmp/local.png"
-for lang in "${langs[@]}"; do
-  [[ "$lang" =~ ^[A-Za-z_]+$ ]] || continue
-  pick "$tmp/plain.png" "$lang" >"$tmp/plain.$lang" & pick "$tmp/local.png" "$lang" >"$tmp/local.$lang" &
-done
-
-# Accents: with Tesseract's Latin-script model installed (scripts/ocr-accents enable), also read
-# a small box around the pointer with it. It knows every Latin alphabet's letters but reads
-# English a little worse, so below it only restores accents to the word English read.
-accent_dir="${XDG_DATA_HOME:-$HOME/.local/share}/wordtap/tessdata"
-if [[ -f "$accent_dir/Latin.traineddata" ]]; then
-  AW=240 AH=40; (( AW > W )) && AW=$W; (( AH > H )) && AH=$H
-  ax=$(( cx - AW / 2 )); (( ax > x0 + W - AW )) && ax=$(( x0 + W - AW )); (( ax < x0 )) && ax=$x0
-  ay=$(( cy - AH / 2 )); (( ay > y0 + H - AH )) && ay=$(( y0 + H - AH )); (( ay < y0 )) && ay=$y0
-  magick "$tmp/plain.png" -crop "$(( AW * SCALE ))x$(( AH * SCALE ))+$(( (ax - x0) * SCALE ))+$(( (ay - y0) * SCALE ))" \
-    +repage "$tmp/accent.png" && pick "$tmp/accent.png" Latin "$ax" "$ay" "$accent_dir" >"$tmp/accent" &
-fi
-wait
-
 # The plain reading is the more accurate one for ordinary text; the local one fills in. Across
 # languages, the most confident reading wins (English first on a tie).
 best_pick() {  # <plain|local>: sets word/at/line from that reading's most confident language
@@ -159,7 +133,65 @@ best_pick() {  # <plain|local>: sets word/at/line from that reading's most confi
   done
   [[ "$bc" != -1 ]]
 }
-best_pick plain || best_pick local || { [[ -s "$tmp/accent" ]] && IFS=$'\t' read -r word at line _ box <"$tmp/accent"; } || exit 0
+# Two readings, in parallel, each in every language. Plain: inverted for dark themes, since
+# Tesseract wants dark text on light. Local: each pixel's distance from its neighbourhood's
+# median, which reads text of either polarity, so it also gets highlighted text that is
+# inverted against the rest. Each OCR run starts the moment its image exists, slowest first
+# (the Latin model, ~0.65s, against ~0.4s for English), so the image work overlaps the OCR.
+mean="$(magick "$tmp/shot.png" -colorspace gray -format '%[fx:mean]' info:)"
+negate=(); awk -v m="$mean" 'BEGIN { exit !(m < 0.5) }' && negate=(-negate)
+size="$(( W * SCALE ))x$(( H * SCALE ))!"
+magick "$tmp/shot.png" -colorspace gray "${negate[@]}" -resize "$size" "$tmp/plain.png"
+
+# Accents: with Tesseract's Latin-script model installed (scripts/ocr-accents enable), also read
+# a small box around the pointer with it. It knows every Latin alphabet's letters but reads
+# English a little worse, so below it only restores accents to the word English read.
+accent_dir="${XDG_DATA_HOME:-$HOME/.local/share}/wordtap/tessdata"
+apid=""
+if [[ -f "$accent_dir/Latin.traineddata" ]]; then
+  AW=240 AH=40; (( AW > W )) && AW=$W; (( AH > H )) && AH=$H
+  ax=$(( cx - AW / 2 )); (( ax > x0 + W - AW )) && ax=$(( x0 + W - AW )); (( ax < x0 )) && ax=$x0
+  ay=$(( cy - AH / 2 )); (( ay > y0 + H - AH )) && ay=$(( y0 + H - AH )); (( ay < y0 )) && ay=$y0
+  magick "$tmp/plain.png" -crop "$(( AW * SCALE ))x$(( AH * SCALE ))+$(( (ax - x0) * SCALE ))+$(( (ay - y0) * SCALE ))" \
+    +repage "$tmp/accent.png" && { pick "$tmp/accent.png" Latin "$ax" "$ay" "$accent_dir" >"$tmp/accent" & apid=$!; }
+fi
+plainpids=()
+for lang in "${langs[@]}"; do
+  [[ "$lang" =~ ^[A-Za-z_]+$ ]] || continue
+  pick "$tmp/plain.png" "$lang" >"$tmp/plain.$lang" & plainpids+=($!)
+done
+localpids=()
+launch_local() {
+  magick "$tmp/shot.png" -colorspace gray \( +clone -statistic median 11x11 \) -compose difference -composite \
+    -auto-level -negate -resize "$size" "$tmp/local.png"
+  for lang in "${langs[@]}"; do
+    [[ "$lang" =~ ^[A-Za-z_]+$ ]] || continue
+    pick "$tmp/local.png" "$lang" >"$tmp/local.$lang" & localpids+=($!)
+  done
+}
+
+# A plain tap (no highlight) does not wait for the Latin model: the English readings give the word,
+# the card gets it at once, and a moment later the accents are restored if the Latin model finds
+# some (a second hand-off, only then). With a highlight, the phrase check needs every reading.
+# WORDTAP_STAGED=1 runs this path in the testing mode, printing each query it would send.
+staged=0
+if [[ -n "$apid" && -z "${sel//[[:space:]]/}" ]] && { (( $# != 3 )) || [[ -n "${WORDTAP_STAGED:-}" ]]; }; then
+  staged=1
+fi
+
+# The local reading is for highlighted (inverted) text, and the fallback when the plain one finds
+# no word, so a plain tap skips it when the plain reading has the word: less work, and on a busy
+# machine (where parallel OCR runs only fight over the CPU) the answer arrives sooner.
+if (( staged )); then
+  wait "${plainpids[@]}"
+  ( best_pick plain ) || { launch_local; wait "${localpids[@]}"; }
+else
+  launch_local
+  wait
+fi
+
+best_pick plain || best_pick local \
+  || { (( staged )) && wait "$apid"; [[ -s "$tmp/accent" ]] && IFS=$'\t' read -r word at line _ box <"$tmp/accent"; } || exit 0
 
 # Edit distance, for comparing OCR readings.
 LEV='function lev(a, b,   i, j, la, lb, p, c, t) {
@@ -182,7 +214,8 @@ LEV='function lev(a, b,   i, j, la, lb, p, c, t) {
 # screen, and close once accents are stripped (English OCR turns "grün" into "griin", "Fluß"
 # into "FluB"). So accents are restored ("Letzebuergesch" -> "Lëtzebuergesch"), never another word.
 fold() { iconv -f utf-8 -t ascii//TRANSLIT 2>/dev/null | tr '[:upper:]' '[:lower:]' | tr -cd '[:alnum:]'; }
-if [[ -s "$tmp/accent" ]] && IFS=$'\t' read -r aword _ _ _ abox <"$tmp/accent" && [[ -n "$aword" && "$aword" == *[![:ascii:]]* ]] \
+apply_accent() {
+  if [[ -s "$tmp/accent" ]] && IFS=$'\t' read -r aword _ _ _ abox <"$tmp/accent" && [[ -n "$aword" && "$aword" == *[![:ascii:]]* ]] \
   && WT_A="$(printf '%s' "$aword" | fold)" WT_B="$(printf '%s' "$word" | fold)" WT_ABOX="$abox" WT_BOX="${box:-}" awk "$LEV"'
     BEGIN {
       split(ENVIRON["WT_ABOX"], p, " "); split(ENVIRON["WT_BOX"], q, " ")
@@ -192,7 +225,9 @@ if [[ -s "$tmp/accent" ]] && IFS=$'\t' read -r aword _ _ _ abox <"$tmp/accent" &
       exit !(n > 0 && narrow > 0 && overlap >= narrow / 2 && lev(a, b) <= int(n / 2))
     }'; then
   word="$aword"
-fi
+  fi
+}
+(( staged )) || apply_accent
 
 # Trim surrounding punctuation ("(word)," -> "word"), keep inner ' and -.
 trim() { sed -E "s/^[^[:alnum:]]+//; s/[^[:alnum:]]+$//"; }
@@ -244,8 +279,22 @@ if [[ -n "$sel" && "$sel_ascii" != *'?'* ]]; then
   done
 fi
 
-if (( $# == 3 )); then printf '%s\n' "$query"; exit 0; fi
+# Hand the query to the card (stdin and a private file, never a command line: see scripts/summon); in
+# the testing mode just print it.
+if (( ARGC == 3 )); then
+  printf '%s\n' "$query"
+else
+  handed=1
+  printf '%s' "$query" | WORDTAP_POS="$cx $cy $mx $my $mw $mh" "$summon"
+fi
 
-# Through stdin and a private file, never a command line (see scripts/summon).
-handed=1
-printf '%s' "$query" | WORDTAP_POS="$cx $cy $mx $my $mw $mh" "$summon"
+if (( staged )); then
+  wait "$apid"
+  first_query="$query"
+  apply_accent
+  query="$(trim <<<"$word")"
+  if [[ -n "$query" && "$query" != "$first_query" ]]; then
+    if (( ARGC == 3 )); then printf '%s\n' "$query"
+    else printf '%s' "$query" | WORDTAP_POS="$cx $cy $mx $my $mw $mh" "$summon"; fi
+  fi
+fi
