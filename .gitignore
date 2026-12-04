@@ -14,3 +14,7 @@ scratch/
 
 # Upstream shell sources fetched by CI / tests/fetch-commons.sh
 .omarchy-ref/
+
+# Python bytecode
+__pycache__/
+*.pyc

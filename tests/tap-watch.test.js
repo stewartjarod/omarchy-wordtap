@@ -39,7 +39,7 @@ print(json.dumps({
 `
 
 test("only a quick, still, unclicked three-finger touch is a tap", () => {
-  const r = JSON.parse(execFileSync("python3", ["-I", "-c", harness, script], { encoding: "utf8" }))
+  const r = JSON.parse(execFileSync("python3", ["-I", "-B", "-c", harness, script], { encoding: "utf8" }))
   assert.deepEqual(r, { tap: true, two: false, swipe: false, slow: false, press: false })
 })
 
@@ -58,7 +58,7 @@ print(json.dumps(m.session_active()))
 `
     const run = (active, env = {}) => {
       fs.writeFileSync(path.join(bin, "loginctl"), `#!/bin/sh\n[ "$1 $2 $3 $4" = "show-session 9 -p Active" ] && echo ${active}\n`, { mode: 0o755 })
-      return JSON.parse(execFileSync("python3", ["-I", "-c", script2, script], {
+      return JSON.parse(execFileSync("python3", ["-I", "-B", "-c", script2, script], {
         encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, ...env } }))
     }
     assert.equal(run("yes", { XDG_SESSION_ID: "9" }), true)
