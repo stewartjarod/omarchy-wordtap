@@ -6,6 +6,11 @@ All notable changes to this plugin are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-04
+
+### Fixed
+- **repo:** stop tracking Python bytecode
+
 ## [0.4.2] - 2026-12-04
 
 ### Fixed
@@ -57,7 +62,8 @@ All notable changes to this plugin are listed here. The format follows
 - pick the right word on scaled outputs and exit the watcher with the shell
 - **ci:** keep the repo URL out of curl calls and ignore unresolved Quickshell types in qmllint
 
-[Unreleased]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.4.3...HEAD
+[0.4.3]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.3.0...v0.4.0
