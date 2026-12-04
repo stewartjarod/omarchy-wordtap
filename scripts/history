@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Word Tap: the words you looked up lately, shown as "Recent" in the empty popup. OFF by default:
+# a lookup can be a highlighted password, so nothing is written unless "history": true is set in
+# ~/.config/wordtap/config.json.
+#
+#   WORDTAP_QUERY=<word> history add     remember a word (no-op while off); the word never goes on a command line
+#   history list                         JSON array, newest first ([] while off)
+#   history clear                        forget everything
+#
+# Stored in ~/.local/state/wordtap/history (dir 0700, file 0600), at most 8 words, single words or
+# short phrases only (anything longer, or with digits-and-symbols runs that look like a secret, is skipped).
+set -euo pipefail
+export PATH=/usr/local/bin:/usr/bin:/bin
+umask 077
+dir="${XDG_STATE_HOME:-$HOME/.local/state}/wordtap"
+file="$dir/history"
+max=8
+
+enabled() {
+  local f v
+  for f in "$(dirname "${BASH_SOURCE[0]}")/../defaults.json" "${XDG_CONFIG_HOME:-$HOME/.config}/wordtap/config.json"; do
+    [[ -f "$f" && ! -L "$f" ]] || continue
+    v="$(jq -r '.history | if type == "boolean" then tostring else empty end' "$f" 2>/dev/null)" && [[ -n "$v" ]] && on="$v"
+  done
+  [[ "${on:-false}" == true ]]
+}
+on=false
+
+case "${1:-}" in
+  add)
+    enabled || exit 0
+    w="${WORDTAP_QUERY:-}"
+    w="$(printf '%s' "$w" | tr '\n\t' '  ' | sed -E 's/^ +//; s/ +$//')"
+    # Words and short phrases: letters, spaces, hyphens and apostrophes only, so a copied token or
+    # password-like string is never kept.
+    [[ -n "$w" && ${#w} -le 40 && "$w" =~ ^[[:alpha:]][[:alpha:]\ \'’-]*$ ]] || exit 0
+    mkdir -p -- "$dir"; chmod 700 -- "$dir"
+    [[ ! -L "$file" ]] || exit 0
+    tmp="$(mktemp -- "$dir/.history.XXXXXX")"
+    { printf '%s\n' "$w"; [[ -f "$file" ]] && grep -vxF -- "$w" "$file" || true; } | head -n "$max" >"$tmp"
+    mv -f -- "$tmp" "$file"
+    ;;
+  list)
+    enabled && [[ -f "$file" && ! -L "$file" ]] || { echo '[]'; exit 0; }
+    jq -Rsc 'split("\n") | map(select(length > 0))' "$file"
+    ;;
+  clear)
+    rm -f -- "$file"
+    ;;
+  *) echo "usage: history add|list|clear" >&2; exit 2 ;;
+esac

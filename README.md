@@ -27,7 +27,15 @@ summary for names, places and companies. Themed to your Omarchy theme.
   (`Paris` the city before `paris` the plant).
 - **Wikipedia summaries** for what dictionaries miss: companies, cities, people.
 - **Webster's 1913**, bundled and fully offline, as a fallback with "did you mean" suggestions.
-- Type into the search box to look up anything else. Keyboard: `Enter` look up, `↑↓ PgUp PgDn`
+- **Reads like a dictionary.** The word with its pronunciation (IPA, from Wiktionary) and its parts,
+  then each part of speech with numbered senses. The first three senses show; the rest are one click
+  away. Etymology stays folded until you ask. Each source is a tab. A tap opens the card beside the
+  pointer, on the monitor you tapped, below it or above when it would not fit; a hotkey lookup
+  centres it. Motion is short and follows the shell's reduced-motion setting.
+- **Copy** the open tab as plain text with the Copy button or `Ctrl+Shift+C`.
+- **Recent words** (opt-in, see `history` below) show in the empty popup.
+- Type into the search box to look up anything else. Keyboard: `Enter` look up, `Tab` / `Shift+Tab`
+  next / previous source, `Ctrl+E` etymology, `Ctrl+M` all senses, `Ctrl+Shift+C` copy, `↑↓ PgUp PgDn`
   scroll, `Esc` clear / close.
 
 Requires Omarchy 4.0.4 or newer (`OMARCHY_MIN_VERSION`).
@@ -95,6 +103,7 @@ live in the plugin's `defaults.json`.
 | Setting | Default | What it does |
 |---|---|---|
 | `sources` | `["wiktionary", "wikipedia", "webster1913"]` | Sources shown, top to bottom. Remove one to hide it; leave only `webster1913` to stay fully offline. |
+| `history` | `false` | Keep your last 8 looked-up words and show them as "Recent" in the empty popup. Off by default because a lookup can be a highlighted password; only short words and phrases of letters are ever kept, never anything with digits or symbols. `scripts/history clear` forgets them. |
 | `ocrLanguages` | `["eng"]` | Tesseract languages that read the word under the pointer (at most four, run in parallel; the most confident reading wins). `"auto"` uses every installed pack. For accented Latin letters use `scripts/ocr-accents` instead; extra packs are for other scripts, e.g. `["eng", "rus"]`. |
 | `tap.enabled` | `true` | Turn the tap gesture off (hotkeys keep working). |
 | `tap.fingers` | `3` | Fingers in the tap. |
@@ -110,6 +119,7 @@ live in the plugin's `defaults.json`.
 |---|---|---|
 | Your settings | `~/.config/wordtap/config.json` | Optional. |
 | Lookup cache | `~/.cache/wordtap/` | Online responses (30 days Wiktionary, 7 days Wikipedia; a "not found" for a day, a timeout not at all) and the unpacked Webster's database. Mode 0700. Safe to delete. |
+| Recent words | `~/.local/state/wordtap/history` | Only with `"history": true`. Mode 0600 in a 0700 directory. |
 | Accents model | `~/.local/share/wordtap/tessdata/` | Only after `scripts/ocr-accents enable` (89 MB). `ocr-accents disable` removes it. |
 
 ## Privacy
@@ -118,6 +128,8 @@ live in the plugin's `defaults.json`.
   entry, unless you remove those sources. When nothing is found, it also goes to `en.wiktionary.org`'s
   search to restore lost accents. Nothing else leaves the machine: no account, no API key,
   no analytics.
+- Where you tapped (a screen position, not text) travels the same private way, in a second file that the
+  popup deletes once read. It is used only to place the card.
 - The text you look up never appears on a command line, where other users on the machine could read it:
   it reaches the popup through a private file under `$XDG_RUNTIME_DIR/wordtap/` (deleted once read) and the
   lookup helpers through their environment or input.

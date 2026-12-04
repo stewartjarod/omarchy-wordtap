@@ -51,3 +51,10 @@ test("WORDTAP_ENGLISH_ONLY=1 drops other languages (the cased proper-noun try)",
   assert.deepEqual(entries("schön", { WORDTAP_ENGLISH_ONLY: "1" }), [])
   assert.equal(entries("bass", { WORDTAP_ENGLISH_ONLY: "1" })[0].headword, "bass · adj")
 })
+
+test("a part of speech carries its first IPA, when Wiktionary has one", () => {
+  const e = entries("unbelievable")
+  assert.equal(e[1].ipa, "/ʌn.bɪˈliːv.ə.bəl/")
+  assert.equal("ipa" in e[0], false)
+  assert.equal("ipa" in entries("berries")[0], false)
+})

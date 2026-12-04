@@ -8,6 +8,10 @@
 // so it follows the active Omarchy theme. Esc, click-away and right-click
 // dismiss it.
 //
+// Reading order: the word (with its IPA and morphemes), one tab per source, then each part of
+// speech with its senses. Etymology stays folded until asked for. Motion is one authored moment:
+// the card rises in, the content settles when a result arrives, and both honour reduced motion.
+//
 // Derived from Look Up by keegan-sucks (MIT).
 
 import QtQuick
@@ -30,10 +34,23 @@ Item {
   property string query: ""
   property bool loading: false
   property var result: emptyResult()
+  property int resultSerial: 0          // bumps when a result arrives: the content re-settles
+  property int tabIndex: 0              // which source's tab is showing
+  property bool showEtymology: false
+  property bool showAllSenses: false
+  property bool closing: false
+  property bool reading: false          // the card is up while OCR reads the word under the pointer
+  property bool userTab: false          // the user picked a source themselves
+  property var anchor: null             // {x, y, mx, my, mw, mh}: where the tap was; null = centre
+  property var recents: []              // opt-in (see scripts/history); empty when off
+  readonly property var view: Model.buildView(result)
+  readonly property var tab: view.tabs.length > 0 ? view.tabs[Math.min(tabIndex, view.tabs.length - 1)] : null
 
   readonly property string pluginId: (manifest && manifest.id) || "stewartjarod.wordtap"
   readonly property string scriptPath: decodeURIComponent(
     Qt.resolvedUrl("scripts/dict-lookup").toString().replace(/^file:\/\//, ""))
+  readonly property string historyPath: decodeURIComponent(
+    Qt.resolvedUrl("scripts/history").toString().replace(/^file:\/\//, ""))
   readonly property string summonPath: decodeURIComponent(
     Qt.resolvedUrl("scripts/summon").toString().replace(/^file:\/\//, ""))
 
@@ -52,6 +69,7 @@ Item {
 
   readonly property int cardWidth: Math.min(Style.space(560), panel.width - Style.gapsOut * 4)
   readonly property int cardHeight: Math.min(Style.space(620), panel.height - Style.gapsOut * 4)
+  readonly property int senseFold: 3    // senses shown per part of speech before "more"
 
   function emptyResult() {
     return { query: "", word: "", found: false, sections: [], suggestions: [] }
@@ -61,8 +79,27 @@ Item {
   function open(payloadJson) {
     var p = ({})
     try { p = JSON.parse(payloadJson || "{}") } catch (e) { p = ({}) }
+    // A tap that found no word takes its "Reading..." card back down; a card the user has since
+    // typed into (reading is false by then) stays.
+    if (p.cancel === true) { if (root.reading && root.opened) root.dismiss(); return }
+    closeTimer.stop()
+    root.closing = false
+    if (!root.reading) root.anchor = null    // already placed at the tap: the word arriving must not move it
+    if (p.reading === true) {
+      root.reading = true
+      root.query = ""
+      root.result = emptyResult()
+      root.loading = false
+      root.userTab = false
+      root.opened = true
+      if (cardLoader.item) cardLoader.item.setText("")
+      takePosition()
+      Qt.callLater(function () { if (cardLoader.item) cardLoader.item.focusSearch() })
+      return
+    }
     root.opened = true
-    if (p.handoff === true) takeHandoff()
+    loadRecents()
+    if (p.handoff === true) { takeHandoff(); takePosition() }
     else setQuery(String(p.query || "").slice(0, 400))
     Qt.callLater(function () {
       if (cardLoader.item) cardLoader.item.focusSearch()
@@ -91,11 +128,21 @@ Item {
     }
   }
 
+  // Fade out, then hide: the shell's hide() is immediate, so it waits for the fade.
   function dismiss() {
+    if (root.closing || !root.opened) return
+    root.closing = true
+    closeTimer.interval = Style.duration(110)
+    closeTimer.restart()
+  }
+  function _hideNow() {
+    root.closing = false
+    root.reading = false
     root.close()
     if (root.shell && typeof root.shell.hide === "function")
       root.shell.hide(root.pluginId)
   }
+  Timer { id: closeTimer; repeat: false; onTriggered: root._hideNow() }
 
   function toggle() {
     if (root.opened) root.dismiss()
@@ -103,10 +150,70 @@ Item {
   }
 
   function setQuery(q) {
+    root.reading = false
+    root.userTab = false
     root.query = q
+    root.showEtymology = false
+    root.showAllSenses = false
+    root.tabIndex = 0
     if (cardLoader.item) cardLoader.item.setText(q)
     if (q.trim().length > 0) runLookup(q)
     else { root.result = emptyResult(); root.loading = false }
+  }
+
+  // --- where the tap was ---------------------------------------------------
+  // scripts/lookup-at-cursor leaves "x y monitorX monitorY width height" (logical px) next to the
+  // text; the card opens beside the pointer on that monitor, else it is centred.
+  Process {
+    id: posProc
+    command: ["/usr/bin/bash", root.summonPath, "--pos"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var v = String(text).trim().split(/\s+/).map(Number)
+        if (v.length === 6 && v.every(isFinite))
+          root.anchor = { x: v[0], y: v[1], mx: v[2], my: v[3], mw: v[4], mh: v[5] }
+      }
+    }
+  }
+  function takePosition() { posProc.running = true }
+
+  // --- copy ------------------------------------------------------------------
+  property bool copied: false
+  Process {
+    id: copyProc
+    command: ["/usr/bin/bash", "-c", "printf '%s' \"$WORDTAP_COPY\" | /usr/bin/wl-copy"]
+    onRunningChanged: if (!running) { root.copied = true; copiedTimer.restart() }
+  }
+  Timer { id: copiedTimer; interval: 1400; onTriggered: root.copied = false }
+  function copyDefinition() {
+    if (!root.tab) return
+    copyProc.environment = ({ WORDTAP_COPY: Model.plainText(root.view.word || root.query, root.view.ipa, root.tab) })
+    copyProc.running = true
+  }
+
+  // --- recents (opt-in: "history": true in config; see scripts/history) -----------
+  Process {
+    id: recentsProc
+    command: ["/usr/bin/bash", root.historyPath, "list"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var a = []
+        try { a = JSON.parse(text || "[]") } catch (e) { a = [] }
+        root.recents = Array.isArray(a) ? a.slice(0, 8) : []
+      }
+    }
+  }
+  function loadRecents() { if (!recentsProc.running) recentsProc.running = true }
+  Process {
+    id: rememberProc
+    command: ["/usr/bin/bash", root.historyPath, "add"]
+  }
+  function rememberWord(w) {
+    if (!w || rememberProc.running) return
+    rememberProc.environment = ({ WORDTAP_QUERY: w })   // the environment, never a command line
+    rememberProc.running = true
   }
 
   // --- lookup process ------------------------------------------------------
@@ -117,9 +224,41 @@ Item {
   readonly property int lookupTimeoutMs: 10000
   readonly property int maxOutputChars: 2000000
 
+  property bool _fastShown: false
+  property bool _fastAgain: false
+
+  // The offline Webster's alone, in parallel with the full lookup: it answers in a fraction of a
+  // second, so a definition is on screen while the online sources are still on their way. Only a hit
+  // is shown; a miss waits for the full answer.
+  Process {
+    id: fastProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var r
+        try { r = JSON.parse(text) } catch (e) { return }
+        if (!root.loading || !r.found || root.tab) return          // the full answer is already in
+        if (root._pending !== (r.query || "")) return              // a newer query has taken over
+        root.result = r
+        root.tabIndex = 0
+        root._fastShown = true
+        root.resultSerial += 1
+      }
+    }
+    onRunningChanged: if (!running && root._fastAgain) { root._fastAgain = false; root._launchFast() }
+  }
+  function _launchFast() {
+    fastProc.environment = ({ WORDTAP_QUERY: root._pending, WORDTAP_ONLY: "webster1913" })
+    fastProc.command = ["/usr/bin/bash", root.scriptPath]
+    fastProc.running = true
+  }
+
   function runLookup(q) {
     root._pending = q
     root.loading = true
+    root._fastShown = false
+    if (fastProc.running) root._fastAgain = true
+    else _launchFast()
     if (lookupProc.running) root._relaunch = true
     else _launch()
   }
@@ -134,9 +273,18 @@ Item {
     lookupProc.running = true
   }
 
+  // The full answer. If the offline Webster's already answered, or the user chose a source, stay on that
+  // source (by id, since more tabs may have appeared beside it) instead of flipping the page under them.
   function _finish(r) {
     watchdog.stop()
+    var keep = (root.userTab || root._fastShown) && root.tab ? root.tab.id : ""
     root.result = r
+    root.tabIndex = 0
+    var tabs = Model.buildView(r).tabs
+    for (var i = 0; keep && i < tabs.length; i++) if (tabs[i].id === keep) root.tabIndex = i
+    if (!(root._fastShown && keep && tabs[root.tabIndex] && tabs[root.tabIndex].id === keep)) root.resultSerial += 1
+    root._fastShown = false
+    if (r.found) rememberWord(r.word || r.query || "")
     if (root._pending && root._pending !== (r.query || "")) root._relaunch = true
     else root.loading = false
   }
@@ -177,6 +325,16 @@ Item {
   PanelWindow {
     id: panel
     visible: root.opened
+    // The monitor the tap was on, when we know it; otherwise the shell's default.
+    screen: {
+      var a = root.anchor
+      if (!a) return null
+      for (var i = 0; i < Quickshell.screens.length; i++) {
+        var s = Quickshell.screens[i]
+        if (s.x === a.mx && s.y === a.my) return s
+      }
+      return null
+    }
     anchors { top: true; bottom: true; left: true; right: true }
     color: "transparent"
     WlrLayershell.namespace: "wordtap"
@@ -188,6 +346,8 @@ Item {
     Rectangle {
       anchors.fill: parent
       color: root.scrim
+      opacity: root.opened && !root.closing ? 1 : 0
+      Behavior on opacity { NumberAnimation { duration: Style.duration(150); easing.type: Easing.OutCubic } }
       MouseArea {
         anchors.fill: parent
         acceptedButtons: Qt.LeftButton | Qt.RightButton
@@ -199,9 +359,63 @@ Item {
     // text input lingers in the shell listening to clipboard changes.
     Loader {
       id: cardLoader
-      anchors.centerIn: parent
       active: root.opened
       sourceComponent: cardComponent
+
+      // Beside the pointer when the tap position is known (below it, or above when that does not
+      // fit), centred otherwise. The side is decided from the tallest the card can get, so it
+      // never flips as results arrive.
+      readonly property real edge: Style.gapsOut * 2
+      readonly property real h: item ? item.height : 0
+      readonly property bool above: root.anchor
+        && (root.anchor.y - root.anchor.my + root.pointerGap + root.cardHeight > panel.height - edge)
+        && (root.anchor.y - root.anchor.my - root.pointerGap - root.cardHeight >= edge)
+      x: root.anchor
+        ? Math.max(edge, Math.min(panel.width - root.cardWidth - edge,
+            root.anchor.x - root.anchor.mx - root.cardWidth / 2))
+        : Math.round((panel.width - root.cardWidth) / 2)
+      y: root.anchor
+        ? Math.max(edge, Math.min(panel.height - h - edge,
+            above ? root.anchor.y - root.anchor.my - root.pointerGap - h
+                  : root.anchor.y - root.anchor.my + root.pointerGap))
+        : Math.round((panel.height - h) / 2)
+    }
+  }
+
+  readonly property int pointerGap: Style.space(22)
+
+  // A hover/press pill used for tabs, actions and suggestions.
+  component Pill: Rectangle {
+    id: pill
+    property string label: ""
+    property bool active: false
+    property bool muted: true
+    property bool link: false     // bare text that lines up with the text above it
+    signal clicked()
+    radius: Style.cornerRadius
+    color: pill.link ? "transparent" : (active ? root.selectedBackground
+         : (hover.containsMouse ? Qt.alpha(root.selectedBackground, 0.6) : "transparent"))
+    implicitWidth: pillText.implicitWidth + (pill.link ? 0 : Style.spacing.xl * 2)
+    implicitHeight: pillText.implicitHeight + (pill.link ? Style.spacing.sm : Style.spacing.md) * 2
+    Behavior on color { ColorAnimation { duration: Style.duration(90) } }
+    Text {
+      id: pillText
+      anchors.centerIn: parent
+      text: pill.label
+      color: pill.link ? root.accent : root.foreground
+      font.underline: pill.link && hover.containsMouse
+      opacity: pill.active ? 1 : (hover.containsMouse ? 1 : (pill.muted ? 0.72 : 0.92))
+      Behavior on opacity { NumberAnimation { duration: Style.duration(90) } }
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.bodySmall
+      font.bold: pill.active
+    }
+    MouseArea {
+      id: hover
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onClicked: pill.clicked()
     }
   }
 
@@ -211,11 +425,34 @@ Item {
     BorderSurface {
       id: card
       width: root.cardWidth
-      height: root.cardHeight
+      readonly property real insets: contentTopInset + contentBottomInset
+      readonly property real fixedH: searchRow.height + sep.height + tabsRow.height + legendRow.height
+        + root.gap * (tabsRow.visible ? 4 : 3)
+      readonly property real bodyMax: Math.max(Style.space(120), root.cardHeight - insets - fixedH)
+      readonly property real bodyH: root.query.trim().length === 0 && !root.reading && root.recents.length === 0
+        ? Style.space(70)
+        : Math.min(Math.max(body.implicitHeight, Style.space(70)), bodyMax)
+      height: Math.round(insets + fixedH + bodyH)
+      Behavior on height { NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
       radius: root.cornerRadius
       color: root.background
       borderSpec: root.borderSpec
       padding: root.contentMargin
+
+      // Rise in, settle out. Opacity and a short translate; the scale is nearly imperceptible but
+      // stops the card looking pasted on.
+      property real enter: 0
+      opacity: enter
+      scale: 0.97 + 0.03 * enter
+      transform: Translate { y: (1 - card.enter) * Style.space(8) }
+      transformOrigin: Item.Top
+      Component.onCompleted: { setText(root.query); enterAnim.start() }
+      NumberAnimation on enter { id: enterAnim; running: false; from: 0; to: 1
+        duration: Style.duration(220); easing.type: Easing.OutExpo }
+      states: State { name: "closing"; when: root.closing
+        PropertyChanges { target: card; opacity: 0; scale: 0.985 } }
+      transitions: Transition { to: "closing"
+        NumberAnimation { properties: "opacity,scale"; duration: Style.duration(110); easing.type: Easing.InCubic } }
 
       function focusSearch() {
         searchField.forceActiveFocus()
@@ -226,8 +463,10 @@ Item {
         var maxY = Math.max(0, scroller.contentHeight - scroller.height)
         scroller.contentY = Math.max(0, Math.min(maxY, scroller.contentY + dy))
       }
-
-      Component.onCompleted: setText(root.query)
+      function cycleTab(step) {
+        var n = root.view.tabs.length
+        if (n > 1) { root.userTab = true; root.tabIndex = (root.tabIndex + step + n) % n }
+      }
 
       // Swallow clicks on the card so they don't fall through to the backdrop.
       MouseArea {
@@ -237,6 +476,7 @@ Item {
       }
 
       Column {
+        id: column
         anchors.fill: parent
         anchors.topMargin: card.contentTopInset
         anchors.rightMargin: card.contentRightInset
@@ -246,6 +486,7 @@ Item {
 
         // --- search row ------------------------------------------------
         Item {
+          id: searchRow
           width: parent.width
           height: searchField.implicitHeight
 
@@ -253,11 +494,16 @@ Item {
             id: glyph
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
-            text: root.loading ? "󰦖" : "󰍉"
+            text: root.loading || root.reading ? "󰦖" : "󰍉"
             color: root.foreground
             opacity: 0.7
             font.family: root.fontFamily
             font.pixelSize: Style.font.heading
+            RotationAnimator on rotation {
+              running: (root.loading || root.reading) && Style.duration(1) > 0
+              from: 0; to: 360; duration: 900; loops: Animation.Infinite
+              onRunningChanged: if (!running) glyph.rotation = 0
+            }
           }
 
           TextField {
@@ -266,7 +512,7 @@ Item {
             anchors.leftMargin: Style.spacing.sm
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
-            placeholderText: "Look up a word…"
+            placeholderText: root.reading ? "Reading…" : "Look up a word…"
             foreground: root.foreground
             accent: root.accent
             font.family: root.fontFamily
@@ -274,6 +520,7 @@ Item {
 
             onTextChanged: {
               if (text === root.query) return
+              root.reading = false
               root.query = text
               debounce.restart()
             }
@@ -288,9 +535,15 @@ Item {
             }
             Keys.onUpPressed: card.scrollBy(-Style.space(48))
             Keys.onDownPressed: card.scrollBy(Style.space(48))
+            Keys.onTabPressed: function (e) { card.cycleTab(1); e.accepted = true }
+            Keys.onBacktabPressed: function (e) { card.cycleTab(-1); e.accepted = true }
             Keys.onPressed: function (e) {
+              var ctrl = e.modifiers & Qt.ControlModifier
               if (e.key === Qt.Key_PageUp) { card.scrollBy(-scroller.height * 0.9); e.accepted = true }
               else if (e.key === Qt.Key_PageDown) { card.scrollBy(scroller.height * 0.9); e.accepted = true }
+              else if (ctrl && e.key === Qt.Key_E) { root.showEtymology = !root.showEtymology; e.accepted = true }
+              else if (ctrl && e.key === Qt.Key_M) { root.showAllSenses = !root.showAllSenses; e.accepted = true }
+              else if (ctrl && (e.modifiers & Qt.ShiftModifier) && e.key === Qt.Key_C) { root.copyDefinition(); e.accepted = true }
             }
           }
 
@@ -304,157 +557,333 @@ Item {
           }
         }
 
-        PanelSeparator { width: parent.width }
+        PanelSeparator { id: sep; width: parent.width }
+
+        // --- source tabs (only when more than one source answered) ----------
+        Row {
+          id: tabsRow
+          visible: root.view.tabs.length > 1
+          height: visible ? implicitHeight : 0
+          spacing: Style.spacing.sm
+          Repeater {
+            model: root.view.tabs
+            Pill {
+              required property var modelData
+              required property int index
+              label: modelData.name
+              active: index === Math.min(root.tabIndex, root.view.tabs.length - 1)
+              onClicked: { root.userTab = true; root.tabIndex = index }
+            }
+          }
+        }
 
         // --- results body ---------------------------------------------
         Flickable {
           id: scroller
           width: parent.width
-          height: parent.height - y - legend.height - root.gap
+          height: card.bodyH
           clip: true
           contentWidth: width
           contentHeight: body.implicitHeight
           boundsBehavior: Flickable.StopAtBounds
           flickableDirection: Flickable.VerticalFlick
 
+          // A new result or tab settles in: fade and a few px of rise, nothing more.
+          property real settle: 1
+          NumberAnimation { id: settleAnim; target: scroller; property: "settle"; from: 0; to: 1
+            duration: Style.duration(160); easing.type: Easing.OutCubic }
+          Connections {
+            target: root
+            function onResultSerialChanged() { scroller.contentY = 0; settleAnim.restart() }
+            function onTabIndexChanged() { scroller.contentY = 0; settleAnim.restart() }
+          }
+
           Column {
             id: body
             width: scroller.width
-            spacing: Style.spacing.lg
+            spacing: Style.spacing.xxl
+            opacity: scroller.settle
+            transform: Translate { y: (1 - scroller.settle) * Style.space(5) }
 
-            // Empty / hint state
+            // --- word, pronunciation, morphemes -----------------------
             Column {
               width: parent.width
               spacing: Style.spacing.sm
-              visible: root.query.trim().length === 0
+              visible: !!root.tab
 
-              Text {
-                text: "󰈙"
-                color: root.foreground
-                opacity: 0.45
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.displayLarge
-              }
-              Text {
+              Item {
                 width: parent.width
-                wrapMode: Text.Wrap
-                text: Model.tapHint(root.service ? root.service.tapStatus : null)
-                color: root.foreground
-                opacity: 0.6
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.body
+                height: wordTitle.implicitHeight
+                Text {
+                  id: wordTitle
+                  text: root.view.word
+                  color: root.foreground
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.display
+                  font.bold: true
+                }
+                Text {
+                  id: ipaText
+                  visible: root.view.ipa.length > 0
+                  anchors.left: wordTitle.right
+                  anchors.leftMargin: Style.spacing.xl
+                  anchors.baseline: wordTitle.baseline
+                  text: root.view.ipa
+                  color: root.foreground
+                  opacity: 0.6
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.subtitle
+                }
+              }
+              Repeater {
+                model: root.tab ? root.tab.blocks.filter(function (b) { return b.kind === "parts" }) : []
+                Text {
+                  required property var modelData
+                  width: body.width
+                  wrapMode: Text.Wrap
+                  text: modelData.text
+                  color: root.accent
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.body
+                }
               }
             }
 
-            // Found: one section per source, in configured order
+            // --- blocks ----------------------------------------------------
             Repeater {
-              model: root.result.found ? root.result.sections : []
+              model: root.tab ? root.tab.blocks.filter(function (b) {
+                return b.kind !== "parts" && b.kind !== "etymology" }) : []
 
               Column {
+                id: blockCol
                 required property var modelData
                 width: body.width
-                spacing: Style.spacing.sm
-                visible: modelData.entries && modelData.entries.length > 0
+                spacing: Style.spacing.lg
 
-                // source label
                 Text {
-                  text: (modelData.name || modelData.id || "").toUpperCase()
-                  color: root.accent
-                  opacity: 0.85
+                  visible: text.length > 0
+                  text: modelData.kind === "pos" ? modelData.label
+                      : (modelData.kind === "article" ? modelData.title : "")
+                  color: modelData.kind === "pos" ? root.accent : root.foreground
                   font.family: root.fontFamily
-                  font.pixelSize: Style.font.caption
-                  font.letterSpacing: 1
+                  font.pixelSize: modelData.kind === "pos" ? Style.font.subtitle : Style.font.title
+                  font.italic: modelData.kind === "pos"
+                  font.bold: modelData.kind === "article"
+                }
+                Text {
+                  visible: modelData.kind === "article" && modelData.subtitle.length > 0
+                  width: parent.width
+                  wrapMode: Text.Wrap
+                  text: modelData.subtitle || ""
+                  color: root.foreground
+                  opacity: 0.6
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.bodySmall
                 }
 
                 Repeater {
-                  model: modelData.entries
+                  model: root.showAllSenses ? modelData.senses : modelData.senses.slice(0, root.senseFold)
 
+                  Row {
+                    required property var modelData
+                    width: blockCol.width
+                    spacing: Style.spacing.lg
+                    Text {
+                      visible: modelData.n > 0
+                      width: visible ? Style.space(20) : 0
+                      horizontalAlignment: Text.AlignRight
+                      text: modelData.n + "."
+                      color: root.foreground
+                      opacity: 0.58
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.subtitle
+                      font.features: { "tnum": 1 }
+                    }
+                    Text {
+                      width: parent.width - (modelData.n > 0 ? Style.space(20) + Style.spacing.lg : 0)
+                      textFormat: Text.RichText
+                      wrapMode: Text.Wrap
+                      text: Model.fmtInline(modelData.text + (root.showAllSenses && modelData.note ? " " + modelData.note : ""))
+                      color: root.foreground
+                      opacity: 0.94
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.subtitle
+                      lineHeight: 1.25
+                    }
+                  }
+                }
+
+                Pill {
+                  readonly property bool hasNotes: modelData.senses.some(function (x) { return !!x.note })
+                  visible: modelData.senses.length > root.senseFold || hasNotes
+                  link: true
+                  label: root.showAllSenses ? "Show fewer"
+                       : (modelData.senses.length > root.senseFold
+                          ? "Show " + (modelData.senses.length - root.senseFold) + " more"
+                          : "Show notes")
+                  onClicked: root.showAllSenses = !root.showAllSenses
+                }
+              }
+            }
+
+            // --- etymology, folded away ------------------------------------
+            Column {
+              id: etyCol
+              width: parent.width
+              spacing: Style.spacing.md
+              readonly property var items: root.tab ? root.tab.blocks.filter(function (b) { return b.kind === "etymology" }) : []
+              visible: items.length > 0
+
+              Pill {
+                link: true
+                label: (root.showEtymology ? "Hide" : "Show") + " etymology"
+                onClicked: root.showEtymology = !root.showEtymology
+              }
+              Column {
+                width: parent.width
+                spacing: Style.spacing.md
+                visible: root.showEtymology
+                Repeater {
+                  model: etyCol.items
                   Column {
                     required property var modelData
                     width: body.width
                     spacing: Style.spacing.xs
-                    topPadding: Style.spacing.xs
-
                     Text {
-                      width: parent.width
-                      wrapMode: Text.Wrap
-                      text: modelData.headword || root.result.word
+                      visible: etyCol.items.length > 1
+                      text: modelData.label
                       color: root.foreground
+                      opacity: 0.6
                       font.family: root.fontFamily
-                      font.pixelSize: Style.font.title
+                      font.pixelSize: Style.font.bodySmall
                       font.bold: true
                     }
                     Text {
                       width: parent.width
-                      textFormat: Text.RichText
-                      text: Model.fmtDefinition(modelData.text)
+                      wrapMode: Text.Wrap
+                      text: modelData.text
                       color: root.foreground
-                      opacity: 0.92
+                      opacity: 0.75
                       font.family: root.fontFamily
                       font.pixelSize: Style.font.body
-                      wrapMode: Text.Wrap
-                      lineHeight: 1.15
+                      font.italic: true
+                      lineHeight: 1.2
                     }
                   }
                 }
               }
             }
 
-            // Not found: message + "did you mean" chips
+            // --- loading skeleton ----------------------------------------------
+            Column {
+              id: skeleton
+              width: parent.width
+              spacing: Style.spacing.lg
+              visible: (root.loading || root.reading) && !root.tab && (root.reading || root.query.trim().length > 0)
+              opacity: 0.4
+              SequentialAnimation on opacity {
+                running: skeleton.visible && Style.duration(1) > 0
+                loops: Animation.Infinite
+                NumberAnimation { to: 0.18; duration: 650; easing.type: Easing.InOutSine }
+                NumberAnimation { to: 0.4; duration: 650; easing.type: Easing.InOutSine }
+              }
+              Repeater {
+                model: [0.42, 1.0, 0.92, 0.7]
+                Rectangle {
+                  required property var modelData
+                  required property int index
+                  width: skeleton.width * modelData
+                  height: index === 0 ? Style.font.display : Style.font.subtitle
+                  radius: Style.cornerRadius
+                  color: root.foreground
+                }
+              }
+            }
+
+            // --- nothing found ------------------------------------------------
             Column {
               width: parent.width
-              spacing: Style.spacing.md
-              visible: !root.result.found && !root.loading && root.query.trim().length > 0
+              spacing: Style.spacing.lg
+              visible: !root.tab && !root.loading && !root.reading && root.query.trim().length > 0
 
               Text {
                 width: parent.width
                 wrapMode: Text.Wrap
-                text: "No definition for “" + root.query.trim() + "”."
+                text: "No entry for “" + root.query.trim() + "”."
                 color: root.foreground
-                opacity: 0.85
                 font.family: root.fontFamily
-                font.pixelSize: Style.font.subtitle
+                font.pixelSize: Style.font.title
+                font.bold: true
               }
-
+              Text {
+                width: parent.width
+                wrapMode: Text.Wrap
+                visible: (root.result.suggestions || []).length === 0
+                text: "Check the spelling, or try the base form of the word."
+                color: root.foreground
+                opacity: 0.65
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.body
+              }
               Text {
                 visible: (root.result.suggestions || []).length > 0
-                text: "Did you mean…"
+                text: "Did you mean"
                 color: root.foreground
                 opacity: 0.6
                 font.family: root.fontFamily
-                font.pixelSize: Style.font.caption
+                font.pixelSize: Style.font.bodySmall
               }
-
               Flow {
                 width: parent.width
                 spacing: Style.spacing.sm
                 visible: (root.result.suggestions || []).length > 0
-
                 Repeater {
                   model: root.result.suggestions || []
-
-                  Rectangle {
+                  Pill {
                     required property var modelData
-                    radius: Style.cornerRadius
-                    color: chipHover.containsMouse ? root.accent : root.selectedBackground
-                    implicitWidth: chipText.implicitWidth + Style.spacing.lg * 2
-                    implicitHeight: chipText.implicitHeight + Style.spacing.sm * 2
+                    muted: false
+                    label: modelData
+                    onClicked: root.setQuery(modelData)
+                  }
+                }
+              }
+            }
 
-                    Text {
-                      id: chipText
-                      anchors.centerIn: parent
-                      text: modelData
-                      color: chipHover.containsMouse ? root.background : root.foreground
-                      font.family: root.fontFamily
-                      font.pixelSize: Style.font.body
-                    }
-                    MouseArea {
-                      id: chipHover
-                      anchors.fill: parent
-                      hoverEnabled: true
-                      cursorShape: Qt.PointingHandCursor
-                      onClicked: root.setQuery(modelData)
-                    }
+            // --- empty: hint, and recent words when that is switched on -------------
+            Column {
+              width: parent.width
+              spacing: Style.spacing.lg
+              visible: root.query.trim().length === 0 && !root.reading
+
+              Text {
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: Model.tapHint(root.service ? root.service.tapStatus : null)
+                color: root.foreground
+                opacity: 0.65
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.body
+                lineHeight: 1.2
+              }
+              Text {
+                visible: root.recents.length > 0
+                text: "Recent"
+                color: root.foreground
+                opacity: 0.6
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+              Flow {
+                width: parent.width
+                spacing: Style.spacing.sm
+                visible: root.recents.length > 0
+                Repeater {
+                  model: root.recents
+                  Pill {
+                    required property var modelData
+                    muted: false
+                    label: modelData
+                    onClicked: root.setQuery(modelData)
                   }
                 }
               }
@@ -462,16 +891,34 @@ Item {
           }
         }
 
-        // --- key legend -----------------------------------------------
-        Text {
-          id: legend
+        // --- key legend and copy ---------------------------------------------------
+        Item {
+          id: legendRow
           width: parent.width
-          elide: Text.ElideRight
-          text: "Enter look up · ↑↓ PgUp PgDn scroll · Esc clear / close"
-          color: root.foreground
-          opacity: 0.5
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.caption
+          height: Math.max(legend.implicitHeight, copyPill.implicitHeight)
+
+          Text {
+            id: legend
+            anchors.left: parent.left
+            anchors.right: copyPill.visible ? copyPill.left : parent.right
+            anchors.rightMargin: Style.spacing.lg
+            anchors.verticalCenter: parent.verticalCenter
+            elide: Text.ElideRight
+            text: !root.tab ? "Enter look up · Esc"
+              : (root.view.tabs.length > 1 ? "Tab source · " : "Enter look up · ") + "Ctrl+E etymology · Ctrl+M senses · Esc"
+            color: root.foreground
+            opacity: 0.5
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+          }
+          Pill {
+            id: copyPill
+            visible: !!root.tab
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            label: root.copied ? "Copied" : "Copy"
+            onClicked: root.copyDefinition()
+          }
         }
       }
     }

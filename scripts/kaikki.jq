@@ -8,8 +8,8 @@
 # (Kaikki's all-languages edition). English records win; without any, the other
 # language's records are used, the most common language that has one, and their
 # headwords name it ("schön · German adj"). Output is a JSON array of {headword,text}
-# entries: Word parts, then one entry per part of speech, then Etymology (one per
-# distinct etymology).
+# entries: Word parts, then one entry per part of speech (with its first IPA, when there is one),
+# then Etymology (one per distinct etymology).
 
 def strip_tree($w):
   # Long etymologies start with a rendered "Etymology tree" (one ancestor per
@@ -47,6 +47,9 @@ def pick_lang:
       | .[0].lang as $first | map(select(.lang == $first))
     end;
 
+# The first pronunciation Wiktionary gives, as written (/.../ or [...]).
+def ipa: ([.sounds[]? | .ipa? // empty | select(type == "string" and length > 0 and length < 80)] | first);
+
 def senses:
   [.senses[]? | select((.tags // []) | index("no-gloss") | not) | .glosses[-1]? // empty]
   | dedupe | .[:6];
@@ -57,7 +60,8 @@ def senses:
 + [ $recs[]
     | (senses) as $s | select($s | length > 0)
     | {headword: ($word + " · " + (if english then "" else .lang + " " end) + .pos),
-       text: ([$s | to_entries[] | "\(.key + 1). \(.value)"] | join(" "))} ][:5]
+       text: ([$s | to_entries[] | "\(.key + 1). \(.value)"] | join(" "))}
+    + (ipa as $i | if $i then {ipa: $i} else {} end) ][:5]
 + ( [ $recs[] | .etymology_text // empty | strip_tree($word) | select(length > 0) ] | dedupe as $e
     | [ range(0; $e|length) as $i
         | {headword: (if ($e|length) > 1 then "Etymology \($i + 1)" else "Etymology" end),
