@@ -6,6 +6,16 @@ All notable changes to this plugin are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-04
+
+### Added
+- **popup:** read like a dictionary, with motion, tabs, IPA and copy
+- **popup:** show the word at once, soft scroll edges, Alt+number tabs
+
+### Changed
+- **lookup:** open the card on tap, show Webster's first, cache answers
+- **ocr:** hand the card the word as soon as English has read it
+
 ## [0.4.3] - 2026-12-04
 
 ### Fixed
@@ -62,7 +72,8 @@ All notable changes to this plugin are listed here. The format follows
 - pick the right word on scaled outputs and exit the watcher with the shell
 - **ci:** keep the repo URL out of curl calls and ignore unresolved Quickshell types in qmllint
 
-[Unreleased]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.4.3...HEAD
+[Unreleased]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.4.3...v0.5.0
 [0.4.3]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.4.0...v0.4.1
