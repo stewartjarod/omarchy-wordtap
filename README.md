@@ -35,7 +35,7 @@ summary for names, places and companies. Themed to your Omarchy theme.
 - **Copy** the open tab as plain text with the Copy button or `Ctrl+Shift+C`.
 - **Recent words** (opt-in, see `history` below) show in the empty popup.
 - Type into the search box to look up anything else. Keyboard: `Enter` look up, `Tab` / `Shift+Tab`
-  next / previous source, `Ctrl+E` etymology, `Ctrl+M` all senses, `Ctrl+Shift+C` copy, `↑↓ PgUp PgDn`
+  next / previous source (`Alt+1`…`Alt+9` jump to one), `Ctrl+E` etymology, `Ctrl+M` all senses, `Ctrl+Shift+C` copy, `↑↓ PgUp PgDn`
   scroll, `Esc` clear / close.
 
 Requires Omarchy 4.0.4 or newer (`OMARCHY_MIN_VERSION`).

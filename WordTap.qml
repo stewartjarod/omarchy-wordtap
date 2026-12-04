@@ -541,6 +541,11 @@ Item {
               var ctrl = e.modifiers & Qt.ControlModifier
               if (e.key === Qt.Key_PageUp) { card.scrollBy(-scroller.height * 0.9); e.accepted = true }
               else if (e.key === Qt.Key_PageDown) { card.scrollBy(scroller.height * 0.9); e.accepted = true }
+              else if ((e.modifiers & Qt.AltModifier) && e.key >= Qt.Key_1 && e.key <= Qt.Key_9) {
+                var n = e.key - Qt.Key_1
+                if (n < root.view.tabs.length) { root.userTab = true; root.tabIndex = n }
+                e.accepted = true
+              }
               else if (ctrl && e.key === Qt.Key_E) { root.showEtymology = !root.showEtymology; e.accepted = true }
               else if (ctrl && e.key === Qt.Key_M) { root.showAllSenses = !root.showAllSenses; e.accepted = true }
               else if (ctrl && (e.modifiers & Qt.ShiftModifier) && e.key === Qt.Key_C) { root.copyDefinition(); e.accepted = true }
@@ -578,10 +583,14 @@ Item {
         }
 
         // --- results body ---------------------------------------------
-        Flickable {
-          id: scroller
+        Item {
+          id: bodyBox
           width: parent.width
           height: card.bodyH
+
+        Flickable {
+          id: scroller
+          anchors.fill: parent
           clip: true
           contentWidth: width
           contentHeight: body.implicitHeight
@@ -780,22 +789,35 @@ Item {
               width: parent.width
               spacing: Style.spacing.lg
               visible: (root.loading || root.reading) && !root.tab && (root.reading || root.query.trim().length > 0)
-              opacity: 0.4
-              SequentialAnimation on opacity {
+              property real pulse: 0.4
+              SequentialAnimation on pulse {
                 running: skeleton.visible && Style.duration(1) > 0
                 loops: Animation.Infinite
                 NumberAnimation { to: 0.18; duration: 650; easing.type: Easing.InOutSine }
                 NumberAnimation { to: 0.4; duration: 650; easing.type: Easing.InOutSine }
               }
+              // The word is known the moment OCR returns it: show it now, and leave only the
+              // body to the skeleton (a pronunciation line, then a few lines of senses).
+              Text {
+                visible: root.query.trim().length > 0
+                width: parent.width
+                elide: Text.ElideRight
+                text: root.query.trim()
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.display
+                font.bold: true
+              }
               Repeater {
-                model: [0.42, 1.0, 0.92, 0.7]
+                model: root.query.trim().length > 0 ? [0.3, 1.0, 0.92, 0.7] : [0.42, 1.0, 0.92, 0.7]
                 Rectangle {
                   required property var modelData
                   required property int index
                   width: skeleton.width * modelData
-                  height: index === 0 ? Style.font.display : Style.font.subtitle
+                  height: index === 0 && root.query.trim().length === 0 ? Style.font.display : Style.font.subtitle
                   radius: Style.cornerRadius
                   color: root.foreground
+                  opacity: skeleton.pulse
                 }
               }
             }
@@ -888,6 +910,44 @@ Item {
                 }
               }
             }
+          }
+        }
+
+          // Soft edges where the text runs on past the top or bottom, so it fades instead of being cut.
+          readonly property real fade: Style.space(18)
+          Rectangle {
+            anchors { left: parent.left; right: parent.right; top: parent.top }
+            height: bodyBox.fade
+            opacity: scroller.contentY > 1 ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: Style.duration(120) } }
+            gradient: Gradient {
+              GradientStop { position: 0; color: root.background }
+              GradientStop { position: 1; color: Qt.alpha(root.background, 0) }
+            }
+          }
+          Rectangle {
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+            height: bodyBox.fade
+            opacity: scroller.contentY < scroller.contentHeight - scroller.height - 1 ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: Style.duration(120) } }
+            gradient: Gradient {
+              GradientStop { position: 0; color: Qt.alpha(root.background, 0) }
+              GradientStop { position: 1; color: root.background }
+            }
+          }
+
+          // A thin scrollbar in the theme's colours, only while there is more to scroll.
+          Rectangle {
+            readonly property real track: scroller.height
+            readonly property real ratio: scroller.height / Math.max(1, scroller.contentHeight)
+            visible: scroller.contentHeight > scroller.height + 1
+            width: Style.space(3)
+            radius: width / 2
+            x: parent.width - width
+            height: Math.max(Style.space(24), track * ratio)
+            y: (scroller.contentY / Math.max(1, scroller.contentHeight - scroller.height)) * (track - height)
+            color: root.foreground
+            opacity: 0.28
           }
         }
 
