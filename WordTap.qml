@@ -71,6 +71,10 @@ Item {
   readonly property int cardHeight: Math.min(Style.space(620), panel.height - Style.gapsOut * 4)
   readonly property int senseFold: 3    // senses shown per part of speech before "more"
 
+  // Motion time, zero under the shell's reduced-motion setting. Style.duration arrived after the
+  // minimum Omarchy version (4.0.4); without it, animations just run at full length.
+  function dur(ms) { return typeof Style.duration === "function" ? Style.duration(ms) : ms }
+
   function emptyResult() {
     return { query: "", word: "", found: false, sections: [], suggestions: [] }
   }
@@ -132,7 +136,7 @@ Item {
   function dismiss() {
     if (root.closing || !root.opened) return
     root.closing = true
-    closeTimer.interval = Style.duration(110)
+    closeTimer.interval = root.dur(110)
     closeTimer.restart()
   }
   function _hideNow() {
@@ -347,7 +351,7 @@ Item {
       anchors.fill: parent
       color: root.scrim
       opacity: root.opened && !root.closing ? 1 : 0
-      Behavior on opacity { NumberAnimation { duration: Style.duration(150); easing.type: Easing.OutCubic } }
+      Behavior on opacity { NumberAnimation { duration: root.dur(150); easing.type: Easing.OutCubic } }
       MouseArea {
         anchors.fill: parent
         acceptedButtons: Qt.LeftButton | Qt.RightButton
@@ -397,7 +401,7 @@ Item {
          : (hover.containsMouse ? Qt.alpha(root.selectedBackground, 0.6) : "transparent"))
     implicitWidth: pillText.implicitWidth + (pill.link ? 0 : Style.spacing.xl * 2)
     implicitHeight: pillText.implicitHeight + (pill.link ? Style.spacing.sm : Style.spacing.md) * 2
-    Behavior on color { ColorAnimation { duration: Style.duration(90) } }
+    Behavior on color { ColorAnimation { duration: root.dur(90) } }
     Text {
       id: pillText
       anchors.centerIn: parent
@@ -405,7 +409,7 @@ Item {
       color: pill.link ? root.accent : root.foreground
       font.underline: pill.link && hover.containsMouse
       opacity: pill.active ? 1 : (hover.containsMouse ? 1 : (pill.muted ? 0.72 : 0.92))
-      Behavior on opacity { NumberAnimation { duration: Style.duration(90) } }
+      Behavior on opacity { NumberAnimation { duration: root.dur(90) } }
       font.family: root.fontFamily
       font.pixelSize: Style.font.bodySmall
       font.bold: pill.active
@@ -433,7 +437,7 @@ Item {
         ? Style.space(70)
         : Math.min(Math.max(body.implicitHeight, Style.space(70)), bodyMax)
       height: Math.round(insets + fixedH + bodyH)
-      Behavior on height { NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
+      Behavior on height { NumberAnimation { duration: root.dur(180); easing.type: Easing.OutCubic } }
       radius: root.cornerRadius
       color: root.background
       borderSpec: root.borderSpec
@@ -447,7 +451,7 @@ Item {
       property real enter: shown && !root.closing ? 1 : 0
       Behavior on enter {
         NumberAnimation {
-          duration: Style.duration(root.closing ? 110 : 220)
+          duration: root.dur(root.closing ? 110 : 220)
           easing.type: root.closing ? Easing.InCubic : Easing.OutExpo
         }
       }
@@ -503,7 +507,7 @@ Item {
             font.family: root.fontFamily
             font.pixelSize: Style.font.heading
             RotationAnimator on rotation {
-              running: (root.loading || root.reading) && Style.duration(1) > 0
+              running: (root.loading || root.reading) && root.dur(1) > 0
               from: 0; to: 360; duration: 900; loops: Animation.Infinite
               onRunningChanged: if (!running) glyph.rotation = 0
             }
@@ -603,7 +607,7 @@ Item {
           // A new result or tab settles in: fade and a few px of rise, nothing more.
           property real settle: 1
           NumberAnimation { id: settleAnim; target: scroller; property: "settle"; from: 0; to: 1
-            duration: Style.duration(160); easing.type: Easing.OutCubic }
+            duration: root.dur(160); easing.type: Easing.OutCubic }
           Connections {
             target: root
             function onResultSerialChanged() { scroller.contentY = 0; settleAnim.restart() }
@@ -794,7 +798,7 @@ Item {
               visible: (root.loading || root.reading) && !root.tab && (root.reading || root.query.trim().length > 0)
               property real pulse: 0.4
               SequentialAnimation on pulse {
-                running: skeleton.visible && Style.duration(1) > 0
+                running: skeleton.visible && root.dur(1) > 0
                 loops: Animation.Infinite
                 NumberAnimation { to: 0.18; duration: 650; easing.type: Easing.InOutSine }
                 NumberAnimation { to: 0.4; duration: 650; easing.type: Easing.InOutSine }
@@ -922,7 +926,7 @@ Item {
             anchors { left: parent.left; right: parent.right; top: parent.top }
             height: bodyBox.fade
             opacity: scroller.contentY > 1 ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: Style.duration(120) } }
+            Behavior on opacity { NumberAnimation { duration: root.dur(120) } }
             gradient: Gradient {
               GradientStop { position: 0; color: root.background }
               GradientStop { position: 1; color: Qt.alpha(root.background, 0) }
@@ -932,7 +936,7 @@ Item {
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
             height: bodyBox.fade
             opacity: scroller.contentY < scroller.contentHeight - scroller.height - 1 ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: Style.duration(120) } }
+            Behavior on opacity { NumberAnimation { duration: root.dur(120) } }
             gradient: Gradient {
               GradientStop { position: 0; color: Qt.alpha(root.background, 0) }
               GradientStop { position: 1; color: root.background }
