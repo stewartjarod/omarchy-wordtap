@@ -136,8 +136,11 @@ live in the plugin's `defaults.json`.
 
 - The popup and dictionary engine started as [Look Up](https://github.com/keegan-sucks/omarchy-lookup)
   by keegan-sucks (MIT).
-- Webster's Revised Unabridged Dictionary (1913), public domain, via GCIDE
-  (`tools/build-webster-db.sh` rebuilds the database).
+- Webster's Revised Unabridged Dictionary (1913), public domain, from the Project Gutenberg text of
+  [Webster's Unabridged Dictionary](https://www.gutenberg.org/ebooks/29765) (ebook #29765, under the
+  Project Gutenberg License). `tools/build-webster-db.sh` rebuilds the bundled database from that one
+  file, pinned by SHA-256, with our own parser (`tools/build-webster-db.py`); no other dictionary
+  data or code is used.
 - Wiktionary and Wikipedia content is CC BY-SA 4.0; Wiktionary data via Kaikki.org (Tatu Ylonen,
   wiktextract).
 

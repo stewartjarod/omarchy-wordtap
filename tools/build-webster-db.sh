@@ -1,52 +1,52 @@
 #!/usr/bin/env bash
-# Build the offline Webster's 1913 SQLite database shipped with Word Tap (originally Look Up).
+# Build the offline Webster's 1913 SQLite database shipped with Word Tap.
 #
-# Source: Webster's Revised Unabridged Dictionary (1913), public domain, via
-# Project Gutenberg / GCIDE. We consume the word->definition JSON compiled by
-# matthewreagan/WebstersEnglishDictionary (data is public domain; that repo's
-# parser is GPLv2 but we do not vendor any of its code, only the PD text).
+# Source: the Project Gutenberg text of "Webster's Unabridged Dictionary" (ebook #29765, released
+# 2009-08-22, produced by Graham Lawrence). The dictionary itself (Webster's Revised Unabridged,
+# 1913) is in the public domain; the Gutenberg text is distributed under the Project Gutenberg
+# License, which permits redistribution. The file is pinned by SHA-256. The parser,
+# tools/build-webster-db.py, is ours: it reads that text only. No other dictionary data or code is used.
+#
+# gutenberg.org is tried first. The SHA-256 below was taken from the copy of the ebook's text in
+# matthewreagan/WebstersEnglishDictionary (WebstersEnglishDictionary.txt: it still carries the
+# Project Gutenberg header, and the repo's README puts that file under Gutenberg's licensing; its
+# GPLv2 covers the repo's Swift tool and its JSON output files, none of which is used here). That
+# copy is the fallback, pinned to a commit. gutenberg.org answered 503 when this was written, so the
+# hash has not been compared with a fresh download from it.
 #
 # Output: data/webster1913.sqlite.xz  (compressed, committed to the repo)
 # The runtime decompresses it to a cache dir on first use; see dict-lookup.
 #
-# Re-run this only to regenerate the shipped database. Requires: curl, sqlite3, xz.
+# Re-run this only to regenerate the shipped database. Requires: curl, python3, sqlite3, xz.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 data_dir="$here/data"
 mkdir -p "$data_dir"
 
-src_url="${WEBSTER_SRC_URL:-https://raw.githubusercontent.com/matthewreagan/WebstersEnglishDictionary/master/dictionary.json}"
+sha256="bc9275cdebef71c5c26bbc65201ae93e005276a9b86ab1770c25e8200df390dd"
+sources=(
+  "https://www.gutenberg.org/cache/epub/29765/pg29765.txt"
+  "https://raw.githubusercontent.com/matthewreagan/WebstersEnglishDictionary/6fb9c92420c3a323e74ffb9d577409f4431cc42a/WebstersEnglishDictionary.txt"
+)
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-json="$work/dictionary.json"
+txt="$work/webster.txt"
 db="$work/webster1913.sqlite"
 
-echo "==> Downloading Webster's 1913 source JSON"
-curl -fsSL "$src_url" -o "$json"
-bytes=$(wc -c <"$json")
-echo "    got $bytes bytes"
-[[ "$bytes" -gt 1000000 ]] || { echo "source download looks too small; aborting" >&2; exit 1; }
+echo "==> Downloading the Gutenberg text (checked against its pinned SHA-256)"
+ok=
+for url in "${sources[@]}"; do
+  if curl -fsSL "$url" -o "$txt" && [[ "$(sha256sum "$txt" | cut -d' ' -f1)" == "$sha256" ]]; then
+    echo "    from $url"; ok=1; break
+  fi
+  echo "    unusable: $url" >&2
+done
+[[ -n "$ok" ]] || { echo "no source matched the pinned SHA-256; aborting" >&2; exit 1; }
 
 echo "==> Building SQLite database"
-rm -f "$db"
-sqlite3 "$db" <<SQL
-PRAGMA journal_mode = OFF;
-PRAGMA synchronous = OFF;
-CREATE TABLE entries (
-  word       TEXT NOT NULL,   -- normalized (lowercased, trimmed) lookup key
-  headword   TEXT NOT NULL,   -- original headword as written
-  definition TEXT NOT NULL
-);
-INSERT INTO entries (word, headword, definition)
-  SELECT lower(trim(key)), trim(key), value
-  FROM json_each(readfile('$json'))
-  WHERE typeof(value) = 'text' AND length(trim(key)) > 0;
-CREATE INDEX idx_entries_word ON entries(word);
-SQL
-
-count=$(sqlite3 "$db" "SELECT count(*) FROM entries;")
+count="$(python3 -I "$here/tools/build-webster-db.py" "$txt" "$db")"
 echo "    indexed $count entries"
 [[ "$count" -gt 50000 ]] || { echo "entry count too low; aborting" >&2; exit 1; }
 
