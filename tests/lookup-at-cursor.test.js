@@ -22,7 +22,7 @@ function tap(shot, [x, y], highlight = "") {
 
 // Word centres in each fixture (px). "New York City" is highlighted in both.
 const AT = {
-  "light-mono.png": { moved: [399, 9], York: [500, 11], City: [540, 10], Berlin: [764, 8] },
+  "light-mono.png": { moved: [399, 9], York: [500, 11], City: [540, 10], Berlin: [748, 8] },
   "dark-sans.png": { moved: [551, 8], York: [633, 8], City: [662, 10], Berlin: [804, 8] },
 }
 
@@ -42,6 +42,16 @@ for (const [shot, at] of Object.entries(AT)) {
   test(`${shot}: the phrase must read the same on screen`, { skip }, () => {
     assert.equal(tap(shot, at.Berlin, "the Berlin Wall"), "the Berlin Wall")
     assert.equal(tap(shot, at.Berlin, "the Berlin Airlift"), "Berlin")
+  })
+
+  // The primary selection is seat-wide: only text that is on screen at the tap may be looked up.
+  test(`${shot}: a highlight that differs by even one real word is never looked up`, { skip }, () => {
+    assert.equal(tap(shot, at.York, "New York Cityx"), "York")
+    assert.equal(tap(shot, at.York, "Old York City"), "York")
+    assert.equal(tap(shot, at.York, "New York secret"), "York")
+    assert.equal(tap(shot, at.York, "my secret password New York City"), "York")
+    assert.equal(tap(shot, at.York, "新 York City"), "York")
+    assert.equal(tap(shot, at.York, "NEW york, city"), "NEW york, city")
   })
 }
 

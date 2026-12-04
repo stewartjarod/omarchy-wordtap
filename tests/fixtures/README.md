@@ -8,6 +8,6 @@
   `schön.jsonl` comes from the all-languages edition (Bavarian, Central Franconian and German
   records; kept fields `word`, `lang`, `pos`, `etymology_text` and the first three senses).
 - `phrase/*.png`: synthetic, rendered with ImageMagick/Pango: one line of made-up text with
-  "New York City" highlighted, in a light monospace and a dark sans-serif theme at the small size a
+  "New York City" highlighted, in a light monospace (dark text on a pale highlight) and a dark sans-serif theme at the small size a
   scale-1 4K screen shows; `accents.png` the same with "Hôtel de Ville" highlighted; `german.png` a
   German sentence with umlauts and ß. No screenshots of a real desktop.

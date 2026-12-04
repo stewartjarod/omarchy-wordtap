@@ -5,7 +5,8 @@
 #
 # Highlight a phrase first and tap on it to look up the whole phrase: when the
 # highlighted text (the primary selection) is 2-8 words and the line under the
-# pointer reads the same around the tapped word, the phrase is looked up instead.
+# pointer reads exactly the same around the tapped word (case, punctuation and accents aside),
+# the phrase is looked up instead.
 #
 #   lookup-at-cursor                      the word under the pointer
 #   lookup-at-cursor X Y                  the word at screen point X,Y
@@ -178,22 +179,28 @@ trim() { sed -E "s/^[^[:alnum:]]+//; s/[^[:alnum:]]+$//"; }
 query="$(trim <<<"$word")"
 [[ -n "$query" ]] || exit 0
 
-# A highlighted phrase wins only if the tap landed on it: some run of words in the line,
-# including the tapped one, reads as the phrase (allowing OCR slips: one character in four),
-# so a stale highlight elsewhere never takes over.
+# A highlighted phrase wins only if the tap landed on it AND it reads, letter for letter, as a run
+# of words in the line under the pointer, including the tapped one. Case, punctuation, spacing
+# and accents don't count (OCR drops them), so the highlight can only restore those. Any other
+# difference, a stale highlight from another window, say, is ignored: the primary selection is
+# seat-wide, and text that isn't on screen at the tap must never reach an online dictionary.
 if (( $# == 3 )); then sel="$(head -c 400)"
 else sel="$(timeout 1 wl-paste --primary --no-newline --type text/plain 2>/dev/null | head -c 400)"; fi
 sel="$(printf '%s' "$sel" | tr '\n\t' '  ' | tr -s ' ' | sed -e 's/^ //' -e 's/ $//')"
-phrase_at() {  # <pick file>: succeeds when the highlight matches there. The text goes via the environment.
-  [[ -s "$1" ]] || return 1
-  WT_SEL="$sel" awk -F'\t' -v maxw="$MAX_PHRASE_WORDS" "$LEV"'
+ascii() { iconv -f utf-8 -t ascii//TRANSLIT 2>/dev/null; }
+sel_ascii="$(printf '%s' "$sel" | ascii)"
+phrase_at() {  # <pick file>: succeeds when the highlight reads the same there. Text goes via the environment.
+  local w a l
+  IFS=$'\t' read -r w a l _ <"$1" && [[ -n "$w" ]] || return 1
+  WT_SEL="$sel_ascii" WT_LINE="$(printf '%s' "$l" | ascii)" WT_AT="$a" awk -v maxw="$MAX_PHRASE_WORDS" '
     function squash(x) { x = tolower(x); gsub(/[^[:alnum:]]+/, " ", x); gsub(/^ | $/, "", x); return x }
-    {
-      want = squash(ENVIRON["WT_SEL"]); k = split(want, s, " ")
+    function glue(x) { gsub(/ /, "", x); return x }
+    BEGIN {
+      want = squash(ENVIRON["WT_SEL"]); k = split(want, s, " "); at = ENVIRON["WT_AT"] + 0
       if (k < 2 || k > maxw) exit 1
-      budget = int(length(want) / 4); if (budget < 1) budget = 1
+      want = glue(want)
       # Line words, each mapped back from its squashed tokens to the original word index.
-      n = 0; split($3, words, " ")
+      n = 0; split(ENVIRON["WT_LINE"], words, " ")
       for (w = 1; w in words; w++) {
         m = split(squash(words[w]), parts, " ")
         for (q = 1; q <= m; q++) { n++; tok[n] = parts[q]; of[n] = w }
@@ -202,17 +209,19 @@ phrase_at() {  # <pick file>: succeeds when the highlight matches there. The tex
       for (size = k - 1; size <= k + 1; size++) {
         if (size < 1) continue
         for (i = 1; i + size - 1 <= n; i++) {
-          if (!(of[i] <= $2 && $2 <= of[i + size - 1])) continue
-          got = tok[i]; for (j = i + 1; j < i + size; j++) got = got " " tok[j]
-          if (lev(want, got) <= budget) exit 0
+          if (!(of[i] <= at && at <= of[i + size - 1])) continue
+          got = tok[i]; for (j = i + 1; j < i + size; j++) got = got tok[j]
+          if (got == want) exit 0
         }
       }
       exit 1
-    }' "$1"
+    }'
 }
-if [[ -n "$sel" ]]; then
+# A highlight that doesn't fold to plain letters (it has characters ASCII can't carry) is never matched.
+if [[ -n "$sel" && "$sel_ascii" != *'?'* ]]; then
   for f in "$tmp"/plain.* "$tmp"/local.* "$tmp/accent"; do
     [[ "$f" == *.png ]] && continue
+    [[ -s "$f" ]] || continue
     if phrase_at "$f"; then query="$sel"; break; fi
   done
 fi
