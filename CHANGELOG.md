@@ -6,6 +6,13 @@ All notable changes to this plugin are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-04
+
+### Fixed
+- **lookup:** only look up a highlight that reads the same on screen
+- **tap-watch:** let go of the touchpads while the login session is inactive
+- **data:** rebuild Webster's 1913 from the Gutenberg text with our own parser
+
 ## [0.4.1] - 2026-10-19
 
 ### Fixed
@@ -50,7 +57,8 @@ All notable changes to this plugin are listed here. The format follows
 - pick the right word on scaled outputs and exit the watcher with the shell
 - **ci:** keep the repo URL out of curl calls and ignore unresolved Quickshell types in qmllint
 
-[Unreleased]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.2.1...v0.3.0
