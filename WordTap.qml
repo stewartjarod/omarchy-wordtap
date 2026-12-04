@@ -280,8 +280,8 @@ Item {
     var keep = (root.userTab || root._fastShown) && root.tab ? root.tab.id : ""
     root.result = r
     root.tabIndex = 0
-    var tabs = Model.buildView(r).tabs
-    for (var i = 0; keep && i < tabs.length; i++) if (tabs[i].id === keep) root.tabIndex = i
+    const tabs = Model.buildView(r).tabs
+    for (let i = 0; keep && i < tabs.length; i++) if (tabs[i].id === keep) root.tabIndex = i
     if (!(root._fastShown && keep && tabs[root.tabIndex] && tabs[root.tabIndex].id === keep)) root.resultSerial += 1
     root._fastShown = false
     if (r.found) rememberWord(r.word || r.query || "")
@@ -327,10 +327,10 @@ Item {
     visible: root.opened
     // The monitor the tap was on, when we know it; otherwise the shell's default.
     screen: {
-      var a = root.anchor
+      const a = root.anchor
       if (!a) return null
-      for (var i = 0; i < Quickshell.screens.length; i++) {
-        var s = Quickshell.screens[i]
+      for (let i = 0; i < Quickshell.screens.length; i++) {
+        const s = Quickshell.screens[i]
         if (s.x === a.mx && s.y === a.my) return s
       }
       return null
@@ -441,18 +441,21 @@ Item {
 
       // Rise in, settle out. Opacity and a short translate; the scale is nearly imperceptible but
       // stops the card looking pasted on.
-      property real enter: 0
+      // The card is "shown" from the moment it exists; summoned again mid-fade (closing goes false)
+      // it comes back in. One Behavior drives both directions: out is the same rise, quicker.
+      property bool shown: false
+      property real enter: shown && !root.closing ? 1 : 0
+      Behavior on enter {
+        NumberAnimation {
+          duration: Style.duration(root.closing ? 110 : 220)
+          easing.type: root.closing ? Easing.InCubic : Easing.OutExpo
+        }
+      }
       opacity: enter
       scale: 0.97 + 0.03 * enter
       transform: Translate { y: (1 - card.enter) * Style.space(8) }
       transformOrigin: Item.Top
-      Component.onCompleted: { setText(root.query); enterAnim.start() }
-      NumberAnimation on enter { id: enterAnim; running: false; from: 0; to: 1
-        duration: Style.duration(220); easing.type: Easing.OutExpo }
-      states: State { name: "closing"; when: root.closing
-        PropertyChanges { target: card; opacity: 0; scale: 0.985 } }
-      transitions: Transition { to: "closing"
-        NumberAnimation { properties: "opacity,scale"; duration: Style.duration(110); easing.type: Easing.InCubic } }
+      Component.onCompleted: { setText(root.query); shown = true }
 
       function focusSearch() {
         searchField.forceActiveFocus()
@@ -542,7 +545,7 @@ Item {
               if (e.key === Qt.Key_PageUp) { card.scrollBy(-scroller.height * 0.9); e.accepted = true }
               else if (e.key === Qt.Key_PageDown) { card.scrollBy(scroller.height * 0.9); e.accepted = true }
               else if ((e.modifiers & Qt.AltModifier) && e.key >= Qt.Key_1 && e.key <= Qt.Key_9) {
-                var n = e.key - Qt.Key_1
+                const n = e.key - Qt.Key_1
                 if (n < root.view.tabs.length) { root.userTab = true; root.tabIndex = n }
                 e.accepted = true
               }
