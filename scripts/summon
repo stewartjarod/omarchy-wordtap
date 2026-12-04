@@ -3,6 +3,12 @@
 #
 #   printf '%s' "<word or phrase>" | summon
 #   summon --take        (the popup) print the waiting text and delete it
+#   summon --pos         (the popup) print where the tap was and delete it
+#   summon --reading     open the card at WORDTAP_POS on "Reading..." (the text follows from a plain summon)
+#   summon --cancel      take a "Reading..." card down again when no word was found
+#
+# With WORDTAP_POS="x y monitorX monitorY width height" (logical px) in the environment, the popup
+# opens beside that point. It is a screen position, not text, but it travels the same private way.
 #
 # `omarchy-shell shell summon` hands its payload to `qs ipc call` as an argument, where any local user
 # can read it in /proc/<pid>/cmdline, and the text may be a highlighted password. So the text goes
@@ -35,7 +41,21 @@ if [[ "${1:-}" == --take ]]; then
   exit 0
 fi
 
+if [[ "${1:-}" == --pos ]]; then
+  [[ -d "$dir" && ! -L "$dir" && -O "$dir" && -f "$dir/pos" && ! -L "$dir/pos" ]] || exit 0
+  taken="$dir/.pos.$$"
+  "$MV" -f -- "$dir/pos" "$taken" 2>/dev/null || exit 0
+  "$HEAD" -c 80 -- "$taken"
+  "$RM" -f -- "$taken"
+  exit 0
+fi
+
 OMARCHY_SHELL="$(pin omarchy-shell)"
+
+if [[ "${1:-}" == --cancel ]]; then
+  "$OMARCHY_SHELL" -q shell summon "$plugin_id" '{"cancel":true}'
+  exit 0
+fi
 
 # Our own 0700 directory, never through a planted symlink.
 [[ ! -L "$dir" ]] || exit 1
@@ -43,9 +63,27 @@ OMARCHY_SHELL="$(pin omarchy-shell)"
 [[ -d "$dir" && ! -L "$dir" && -O "$dir" ]] || exit 1
 "$CHMOD" 700 -- "$dir"
 
+write_pos() {
+  if [[ "${WORDTAP_POS:-}" =~ ^-?[0-9]+(\ -?[0-9]+){5}$ ]]; then
+    local ptmp; ptmp="$("$MKTEMP" -- "$dir/.pos.XXXXXX")"
+    printf '%s\n' "$WORDTAP_POS" >"$ptmp"
+    "$MV" -f -- "$ptmp" "$dir/pos"
+  else
+    "$RM" -f -- "$dir/pos"   # a hotkey lookup must not inherit an old tap's position
+  fi
+}
+
+if [[ "${1:-}" == --reading ]]; then
+  "$RM" -f -- "$dir/query"
+  write_pos
+  "$OMARCHY_SHELL" -q shell summon "$plugin_id" '{"reading":true}'
+  exit 0
+fi
+
 # mktemp creates the file 0600; the rename replaces the old handoff atomically.
 tmp="$("$MKTEMP" -- "$dir/.query.XXXXXX")"
 "$HEAD" -c 400 >"$tmp"
 "$MV" -f -- "$tmp" "$dir/query"
+write_pos
 
 "$OMARCHY_SHELL" -q shell summon "$plugin_id" '{"handoff":true}'

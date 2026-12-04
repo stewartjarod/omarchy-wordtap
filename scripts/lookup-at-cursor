@@ -23,7 +23,16 @@ W=500 H=70 SCALE=3   # capture box around the cursor (px) and OCR upscale
 MAX_DIST=10          # how far (screen px) the cursor may be from a word
 MAX_PHRASE_WORDS=8   # longest highlighted phrase a tap picks up
 
-tmp="$(mktemp -d)"; trap 'rm -rf -- "$tmp"' EXIT
+tmp="$(mktemp -d)"
+summon="$(dirname "${BASH_SOURCE[0]}")/summon"
+opened=0 handed=0   # whether the card is already up (reading), and whether the word has gone to it
+cleanup() {
+  rm -rf -- "$tmp"
+  # No word found: take the card back down instead of leaving it on "Reading...".
+  (( opened && ! handed )) && "$summon" --cancel
+  return 0
+}
+trap cleanup EXIT
 
 if (( $# >= 2 )); then cx=$1 cy=$2; else read -r cx cy < <(hyprctl cursorpos | tr -d ,); fi
 
@@ -48,6 +57,17 @@ if (( $# == 3 )); then
 else
   # The region on stdin: on grim's command line, other users could see where you tapped.
   printf '%s,%s %sx%s\n' "$x0" "$y0" "$W" "$H" | grim -g - "$tmp/shot.png" 2>/dev/null || exit 0
+fi
+
+# The highlight, read now: the card is about to open and take keyboard focus, and the screenshot above
+# is already taken, so neither sees the card.
+if (( $# == 3 )); then sel="$(head -c 400)"
+else sel="$(timeout 1 wl-paste --primary --no-newline --type text/plain 2>/dev/null | head -c 400)"; fi
+
+# Open the card at the pointer now, on "Reading...", so the second or so of OCR below is spent
+# looking at progress instead of nothing. The word follows when it is read.
+if (( $# != 3 )); then
+  WORDTAP_POS="$cx $cy $mx $my $mw $mh" "$summon" --reading && opened=1
 fi
 
 # OCR <image> in language <lang> and pick the word box containing the cursor, else the
@@ -184,8 +204,6 @@ query="$(trim <<<"$word")"
 # and accents don't count (OCR drops them), so the highlight can only restore those. Any other
 # difference, a stale highlight from another window, say, is ignored: the primary selection is
 # seat-wide, and text that isn't on screen at the tap must never reach an online dictionary.
-if (( $# == 3 )); then sel="$(head -c 400)"
-else sel="$(timeout 1 wl-paste --primary --no-newline --type text/plain 2>/dev/null | head -c 400)"; fi
 sel="$(printf '%s' "$sel" | tr '\n\t' '  ' | tr -s ' ' | sed -e 's/^ //' -e 's/ $//')"
 ascii() { iconv -f utf-8 -t ascii//TRANSLIT 2>/dev/null; }
 sel_ascii="$(printf '%s' "$sel" | ascii)"
@@ -229,4 +247,5 @@ fi
 if (( $# == 3 )); then printf '%s\n' "$query"; exit 0; fi
 
 # Through stdin and a private file, never a command line (see scripts/summon).
-printf '%s' "$query" | "$(dirname "${BASH_SOURCE[0]}")/summon"
+handed=1
+printf '%s' "$query" | WORDTAP_POS="$cx $cy $mx $my $mw $mh" "$summon"

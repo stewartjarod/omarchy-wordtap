@@ -41,9 +41,15 @@ test("curl reads its URL from a config on stdin", () => {
 })
 
 test("the shell is summoned with a fixed payload; the text waits in a private file", () => {
+  // Three payloads, all constant: none carries text or a position (those wait in private files).
+  const fixed = ["handoff", "reading", "cancel"].map((k) => `shell summon "$plugin_id" '{"${k}":true}'`)
+  let seen = 0
   for (const f of RUNTIME)
-    for (const m of read(f).matchAll(/shell summon [^\n]*/g))
-      assert.equal(m[0], `shell summon "$plugin_id" '{"handoff":true}'`, f)
+    for (const m of read(f).matchAll(/shell summon [^\n]*/g)) {
+      assert.ok(fixed.includes(m[0]), `${f}: ${m[0]}`)
+      seen++
+    }
+  assert.equal(seen, 3)
   assert.match(read("scripts/summon"), /XDG_RUNTIME_DIR/)
 })
 

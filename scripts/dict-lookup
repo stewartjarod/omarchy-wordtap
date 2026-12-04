@@ -329,6 +329,40 @@ for f in "$defaults" "$user_config"; do
 done
 mapfile -t providers < <("$JQ" -r '.[]' <<<"$order_json" 2>/dev/null || printf 'webster1913\n')
 
+# WORDTAP_ONLY="id id": keep only these of the configured sources. The popup asks for the offline
+# Webster's alone first, so a definition appears while the online sources are still answering. It can
+# only narrow the user's list, never add a source they removed.
+if [[ -n "${WORDTAP_ONLY:-}" ]]; then
+  declare -a kept=()
+  for pid in "${providers[@]}"; do
+    for o in $WORDTAP_ONLY; do [[ "$pid" == "$o" ]] && kept+=("$pid"); done
+  done
+  providers=("${kept[@]:-}")
+  [[ -n "${providers[*]:-}" ]] || fail_empty
+fi
+
+# The finished answer, kept for a few hours (the sources behind it keep their own, longer, caches).
+# Keyed on the query and the source list; only a found answer is kept, never a miss or a timeout.
+result_cache=""
+if [[ -z "${WORDTAP_ACCENT_RETRY:-}" ]]; then
+  key="$(printf '%s\n%s\n%s' "$raw_query" "${providers[*]:-}" "$("$JQ" -r .version "$plugin_dir/manifest.json" 2>/dev/null)" | "$SHA256SUM" | "$AWK" '{print $1}')"
+  result_cache="$cache_dir/result"
+  if [[ -d "$cache_dir" && ! -L "$cache_dir" && -d "$result_cache" && ! -L "$result_cache" && -f "$result_cache/$key" && ! -L "$result_cache/$key" ]] \
+    && [[ -n "$("$FIND" "$result_cache/$key" -mmin -360 2>/dev/null)" ]]; then
+    emit "$(<"$result_cache/$key")"
+  fi
+fi
+store_result() {  # <json>: print it, and keep it when something was found
+  printf '%s' "$1"
+  [[ -n "$result_cache" ]] || return 0
+  "$JQ" -e '.found == true' >/dev/null 2>&1 <<<"$1" || return 0
+  [[ ! -L "$cache_dir" ]] || return 0
+  "$MKDIR" -p -- "$result_cache" && "$CHMOD" 700 -- "$cache_dir" "$result_cache" 2>/dev/null || true
+  [[ -d "$result_cache" && ! -L "$result_cache" ]] || return 0
+  local tmp; tmp="$("$MKTEMP" -- "$result_cache/.new.XXXXXX")" || return 0
+  printf '%s' "$1" >"$tmp" && "$MV" -f -- "$tmp" "$result_cache/$key" || "$RM" -f -- "$tmp"
+}
+
 # ---- consult each provider ----------------------------------------------
 sections='[]'
 suggestions='[]'
@@ -394,9 +428,10 @@ if [[ "$found" == false && "$online" == 1 && -z "${WORDTAP_ACCENT_RETRY:-}" && "
   && fixed="$(accent_fix "$cased_phrase")" \
   && out="$(WORDTAP_QUERY="$fixed" WORDTAP_ACCENT_RETRY=1 /usr/bin/bash "${BASH_SOURCE[0]}")" \
   && "$JQ" -e '.found' >/dev/null 2>&1 <<<"$out"; then
-  WT_Q="$raw_query" "$JQ" -c '.query = $ENV.WT_Q' <<<"$out"
+  store_result "$(WT_Q="$raw_query" "$JQ" -c '.query = $ENV.WT_Q' <<<"$out")"
   exit 0
 fi
 
-printf '%s\n%s' "$sections" "$suggestions" | WT_Q="$raw_query" WT_WORD="$first" "$JQ" -cs --argjson found "$found" \
-  '{query:$ENV.WT_Q, word:$ENV.WT_WORD, found:$found, sections:.[0], suggestions:.[1]}'
+final="$(printf '%s\n%s' "$sections" "$suggestions" | WT_Q="$raw_query" WT_WORD="$first" "$JQ" -cs --argjson found "$found" \
+  '{query:$ENV.WT_Q, word:$ENV.WT_WORD, found:$found, sections:.[0], suggestions:.[1]}')"
+store_result "$final"
