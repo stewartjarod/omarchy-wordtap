@@ -42,3 +42,27 @@ test("only a quick, still, unclicked three-finger touch is a tap", () => {
   const r = JSON.parse(execFileSync("python3", ["-I", "-c", harness, script], { encoding: "utf8" }))
   assert.deepEqual(r, { tap: true, two: false, swipe: false, slow: false, press: false })
 })
+
+// The watcher keeps touchpads open, and an open device stays readable after another user switches
+// in. It asks logind whether our session is still the active one and lets go of the pads if not.
+test("session_active follows logind's Active flag for our session", () => {
+  const fs = require("fs"), os = require("os")
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "wordtap-loginctl-"))
+  try {
+    const script2 = `
+import importlib.machinery, importlib.util, json, os, sys
+loader = importlib.machinery.SourceFileLoader("tapwatch", sys.argv[1])
+spec = importlib.util.spec_from_loader("tapwatch", loader)
+m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+print(json.dumps(m.session_active()))
+`
+    const run = (active, env = {}) => {
+      fs.writeFileSync(path.join(bin, "loginctl"), `#!/bin/sh\n[ "$1 $2 $3 $4" = "show-session 9 -p Active" ] && echo ${active}\n`, { mode: 0o755 })
+      return JSON.parse(execFileSync("python3", ["-I", "-c", script2, script], {
+        encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, ...env } }))
+    }
+    assert.equal(run("yes", { XDG_SESSION_ID: "9" }), true)
+    assert.equal(run("no", { XDG_SESSION_ID: "9" }), false)
+    assert.equal(run("no"), true, "outside a login session there is nothing to ask")
+  } finally { fs.rmSync(bin, { recursive: true, force: true }) }
+})

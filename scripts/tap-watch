@@ -180,6 +180,20 @@ def find_pads(names):
     return found
 
 
+def session_active():
+    """True unless logind says our login session is in the background (another user switched in).
+    Without logind, or outside a session, there is nothing to ask: stay on."""
+    sid = os.environ.get("XDG_SESSION_ID")
+    if not sid:
+        return True
+    try:
+        out = subprocess.run(["loginctl", "show-session", sid, "-p", "Active", "--value"],
+                             capture_output=True, text=True, timeout=2, stdin=subprocess.DEVNULL).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return out != "no"
+
+
 def main():
     cfg, stamp = load_config(), config_stamp()
     parent = os.getppid()
@@ -209,7 +223,11 @@ def main():
             if config_stamp() != stamp:
                 cfg, stamp = load_config(), config_stamp()
                 log(f"config {cfg}")
-            wanted = set(find_pads(cfg["devices"])) if cfg["enabled"] else set()
+            # An open touchpad stays readable after a user switch, so let go of it ourselves.
+            active = session_active()
+            if not active:
+                log("session inactive")
+            wanted = set(find_pads(cfg["devices"])) if cfg["enabled"] and active else set()
             for path in set(pads) - wanted:
                 drop(path)
             for path in sorted(wanted - set(pads)):
@@ -245,6 +263,8 @@ def main():
                     continue
                 log("touch: fingers={fingers} ms={ms:.0f} moved={moved:.1f}mm clicked={clicked}".format(**touch))
                 if is_tap(touch, cfg) and (now - last_fire) * 1000 >= cfg["cooldown_ms"]:
+                    if not session_active():
+                        continue
                     last_fire = now
                     log("tap")
                     subprocess.Popen(COMMAND, start_new_session=True, stdin=subprocess.DEVNULL,

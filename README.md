@@ -124,10 +124,13 @@ live in the plugin's `defaults.json`.
 - Reading the word under the pointer takes a 500×70 px screenshot around it, runs OCR locally, and
   deletes the image immediately.
 - Each tap also reads your highlighted text (the primary selection, not the clipboard) to check
-  whether you tapped on it. It stays on the machine and is only looked up when it matches the words
-  under the pointer.
+  whether you tapped on it. It stays on the machine, and it is only looked up when it spells exactly
+  the words on screen under the pointer (ignoring case, punctuation and accents). A stale highlight
+  from another window is ignored, so nothing from it is sent to an online dictionary.
 - The tap watcher reads touch positions from touchpads only; it never reads keyboards and keeps no
-  record of touches (debug mode logs counts and distances, not positions).
+  record of touches (debug mode, off by default, logs counts and distances, not positions). It lets
+  go of the touchpads while your login session is not the active one (another user switched in) and
+  takes them again when it is.
 
 ## Credits
 
