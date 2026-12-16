@@ -34,6 +34,8 @@ esac`)
     ? `echo $$ >>"$WT_LOG/grim"; exec /usr/bin/sleep 60`
     : `echo $$ >>"$WT_LOG/grim"; cat >/dev/null; cp "${path.join(__dirname, "fixtures/phrase/light-mono.png")}" "$3"`)
   if (tesseract === "hang") sh("bin/tesseract", `echo $$ >>"$WT_LOG/tesseract"; exec /usr/bin/sleep 60`)
+  // Ignores SIGTERM, and the exec keeps it ignored.
+  if (tesseract === "stubborn") sh("bin/tesseract", `trap '' TERM; echo $$ >>"$WT_LOG/tesseract"; exec /usr/bin/sleep 60`)
   const env = {
     PATH: `${path.join(d, "bin")}:/usr/bin:/bin`, HOME: d, WT_LOG: path.join(d, "log"),
     XDG_RUNTIME_DIR: path.join(d, "run"), TMPDIR: path.join(d, "tmp"),
@@ -92,6 +94,22 @@ test("OCR that never returns is stopped at the deadline, and the card taken back
     assert.deepEqual(await gone(box.pids()), [], "every tesseract run (in background pipelines) is stopped")
     assert.deepEqual(box.log("summon"), ["--reading", "--cancel"])
     assert.deepEqual(fs.readdirSync(box.env.TMPDIR), [], "the screenshot directory is removed")
+  } finally { box.done() }
+})
+
+// A helper that ignores SIGTERM would otherwise outlive the lookup and keep its lock, so every
+// later lookup would do nothing.
+test("a helper that ignores SIGTERM is killed too, and the next lookup still runs", { skip: skipOcr }, async () => {
+  const box = sandbox({ grim: "shot", tesseract: "stubborn" })
+  try {
+    const r = run(box)
+    assert.equal(r.error, undefined, "the lookup must end on its own")
+    assert.ok(r.seconds < DEADLINE + 3, `took ${r.seconds}s`)
+    assert.ok(box.log("tesseract").length >= 1, "tesseract ran")
+    assert.deepEqual(await gone(box.pids()), [], "the stubborn tesseract is killed")
+    const again = run(box)
+    assert.equal(again.error, undefined)
+    assert.equal(box.log("grim").length, 2, "the next lookup captured: the lock was released")
   } finally { box.done() }
 })
 

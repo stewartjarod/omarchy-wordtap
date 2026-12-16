@@ -83,7 +83,7 @@ print(json.dumps(m.session_active()))
 // script ("y"/"n" per call) and taps are written as evdev frames. Lookups are counted instead of run,
 // or with plan.job, run as a stand-in that never finishes (with no cooldown between taps).
 const loop = `
-import importlib.machinery, importlib.util, json, os, struct, sys, tempfile
+import importlib.machinery, importlib.util, json, os, shutil, struct, sys, tempfile
 loader = importlib.machinery.SourceFileLoader("tapwatch", sys.argv[1])
 spec = importlib.util.spec_from_loader("tapwatch", loader)
 m = importlib.util.module_from_spec(spec); loader.exec_module(m)
@@ -137,6 +137,9 @@ if plan.get("job"):
         except Exception:
             j.kill(); j.wait(); codes.append("still running")
     out = {"fired": len(fired), "codes": codes}
+m.os.open, m.os.close = real_open, real_close
+os.close(writer)
+shutil.rmtree(d)
 print(json.dumps(out))
 `
 function watch(plan) {

@@ -140,9 +140,9 @@ live in the plugin's `defaults.json`.
   the words on screen under the pointer (ignoring case, punctuation and accents). A stale highlight
   from another window is ignored, so nothing from it is sent to an online dictionary.
 - The tap watcher reads touch positions from touchpads only; it never reads keyboards and keeps no
-  record of touches (debug mode, off by default, logs counts and distances, not positions). It lets
-  go of the touchpads while your login session is not the active one (another user switched in) and
-  takes them again when it is.
+  record of touches (debug mode, off by default, logs counts and distances, not positions). It reads
+  the touchpads only while logind confirms your login session is the active one: after a user switch,
+  or when logind cannot answer, it lets go of them until it can.
 
 ## Credits
 

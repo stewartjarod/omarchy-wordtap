@@ -51,11 +51,30 @@ tmp="$(mktemp -d)"
 summon="$(dirname "${BASH_SOURCE[0]}")/summon"
 opened=0 handed=0   # whether the card is already up (reading), and whether the word has gone to it
 timer=""
+group_left() {  # the processes still in our group, other than this shell and this function's own
+  local f s st pg pid
+  for f in /proc/[0-9]*/stat; do
+    { read -r s <"$f"; } 2>/dev/null || continue
+    pid=${f#/proc/}; pid=${pid%/stat}
+    s=${s##*) }; st=${s%% *}; s=${s#* }; s=${s#* }; pg=${s%% *}   # fields 3 and 5: state, group
+    [[ "$pg" == "$$" && "$pid" != "$$" && "$pid" != "$BASHPID" && "$st" != Z ]] && printf '%s ' "$pid"
+  done
+  return 0
+}
 cleanup() {
   # First stop every helper still running (OCR in the background, the deadline timer), sparing
-  # ourselves, then remove the screenshot.
+  # ourselves: SIGTERM, then SIGKILL for any still there after a few checks. Then remove the
+  # screenshot.
   trap '' TERM
-  if (( grouped )); then kill -TERM -- "-$$" 2>/dev/null; elif [[ -n "$timer" ]]; then kill "$timer" 2>/dev/null; fi
+  if (( grouped )); then
+    kill -TERM -- "-$$" 2>/dev/null
+    local left i
+    for i in 1 2 3; do left="$(group_left)"; [[ -z "$left" ]] && break; sleep 0.1; done
+    # shellcheck disable=SC2086  # a list of PIDs
+    [[ -n "$left" ]] && kill -KILL $left 2>/dev/null
+  elif [[ -n "$timer" ]]; then
+    kill "$timer" 2>/dev/null
+  fi
   trap - TERM
   rm -rf -- "$tmp"
   [[ -n "$lockfd" ]] && exec {lockfd}>&-
