@@ -6,6 +6,14 @@ All notable changes to this plugin are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-16
+
+### Fixed
+- **tap:** read touchpads only while logind confirms the session is active
+- **tap:** run one lookup at a time, with a deadline that stops all it started
+- **popup:** render dictionary, Wikipedia and query text as plain text
+- **tap:** kill lookup helpers that ignore SIGTERM, so none keeps the lock
+
 ## [0.5.3] - 2026-12-04
 
 ### Fixed
@@ -87,7 +95,8 @@ All notable changes to this plugin are listed here. The format follows
 - pick the right word on scaled outputs and exit the watcher with the shell
 - **ci:** keep the repo URL out of curl calls and ignore unresolved Quickshell types in qmllint
 
-[Unreleased]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.5.3...HEAD
+[Unreleased]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.5.4...HEAD
+[0.5.4]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.5.0...v0.5.1
