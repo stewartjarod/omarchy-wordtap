@@ -59,9 +59,15 @@ function run(box) {
   return { ...r, seconds: (Date.now() - t0) / 1000 }
 }
 
-// Processes still in the session the lookup started (it leads its own; see setsid in the script).
+// Processes still running in the session the lookup started (it leads its own; see setsid in the
+// script). Zombies don't count, as in alive() below: a helper the cleanup killed is reaped by
+// whoever adopts it, and in a container whose PID 1 never reaps (a CI job's `tail -f /dev/null`)
+// it stays a zombie in /proc for good, holding nothing.
 const inSession = (sid) => fs.readdirSync("/proc").filter((p) => /^\d+$/.test(p)).filter((p) => {
-  try { return fs.readFileSync(`/proc/${p}/stat`, "utf8").replace(/^.*\) /, "").split(" ")[3] === String(sid) } catch { return false }
+  try {
+    const [state, , , session] = fs.readFileSync(`/proc/${p}/stat`, "utf8").replace(/^.*\) /, "").split(" ")
+    return session === String(sid) && state !== "Z"
+  } catch { return false }
 })
 
 const alive = (pid) => {

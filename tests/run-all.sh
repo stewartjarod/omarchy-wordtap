@@ -102,7 +102,9 @@ echo "== node --test tests/*.test.js"
 if node --test tests/*.test.js > "$TMP/node.out" 2>&1; then
   grep -E '^ℹ (tests|pass|fail) ' "$TMP/node.out"
 else
-  grep -E '^✖|^ℹ (tests|pass|fail) ' "$TMP/node.out" | head -n 40
+  grep -E '^ℹ (tests|pass|fail) ' "$TMP/node.out"
+  # Each failure with its assertion (actual, expected, message), without the stack frames.
+  sed -n '/^✖ failing tests:/,$p' "$TMP/node.out" | grep -vE '^[[:space:]]+at ' | head -n 120
   echo "node tests FAILED"
   status=1
 fi
