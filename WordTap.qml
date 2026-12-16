@@ -405,6 +405,7 @@ Item {
     Behavior on color { ColorAnimation { duration: root.dur(90) } }
     Text {
       id: pillText
+      textFormat: Text.PlainText
       anchors.centerIn: parent
       text: pill.label
       color: pill.link ? root.accent : root.foreground
@@ -500,6 +501,7 @@ Item {
 
           Text {
             id: glyph
+            textFormat: Text.PlainText
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
             text: root.loading || root.reading ? "󰦖" : "󰍉"
@@ -633,6 +635,7 @@ Item {
                 height: wordTitle.implicitHeight
                 Text {
                   id: wordTitle
+                  textFormat: Text.PlainText
                   text: root.view.word
                   color: root.foreground
                   font.family: root.fontFamily
@@ -641,6 +644,7 @@ Item {
                 }
                 Text {
                   id: ipaText
+                  textFormat: Text.PlainText
                   visible: root.view.ipa.length > 0
                   anchors.left: wordTitle.right
                   anchors.leftMargin: Style.spacing.xl
@@ -655,6 +659,7 @@ Item {
               Repeater {
                 model: root.tab ? root.tab.blocks.filter(function (b) { return b.kind === "parts" }) : []
                 Text {
+                  textFormat: Text.PlainText
                   required property var modelData
                   width: body.width
                   wrapMode: Text.Wrap
@@ -678,6 +683,7 @@ Item {
                 spacing: Style.spacing.lg
 
                 Text {
+                  textFormat: Text.PlainText
                   visible: text.length > 0
                   text: modelData.kind === "pos" ? modelData.label
                       : (modelData.kind === "article" ? modelData.title : "")
@@ -688,6 +694,7 @@ Item {
                   font.bold: modelData.kind === "article"
                 }
                 Text {
+                  textFormat: Text.PlainText
                   visible: modelData.kind === "article" && modelData.subtitle.length > 0
                   width: parent.width
                   wrapMode: Text.Wrap
@@ -706,6 +713,7 @@ Item {
                     width: blockCol.width
                     spacing: Style.spacing.lg
                     Text {
+                      textFormat: Text.PlainText
                       visible: modelData.n > 0
                       width: visible ? Style.space(20) : 0
                       horizontalAlignment: Text.AlignRight
@@ -767,6 +775,7 @@ Item {
                     width: body.width
                     spacing: Style.spacing.xs
                     Text {
+                      textFormat: Text.PlainText
                       visible: etyCol.items.length > 1
                       text: modelData.label
                       color: root.foreground
@@ -776,6 +785,7 @@ Item {
                       font.bold: true
                     }
                     Text {
+                      textFormat: Text.PlainText
                       width: parent.width
                       wrapMode: Text.Wrap
                       text: modelData.text
@@ -807,6 +817,7 @@ Item {
               // The word is known the moment OCR returns it: show it now, and leave only the
               // body to the skeleton (a pronunciation line, then a few lines of senses).
               Text {
+                textFormat: Text.PlainText
                 visible: root.query.trim().length > 0
                 width: parent.width
                 elide: Text.ElideRight
@@ -837,6 +848,7 @@ Item {
               visible: !root.tab && !root.loading && !root.reading && root.query.trim().length > 0
 
               Text {
+                textFormat: Text.PlainText
                 width: parent.width
                 wrapMode: Text.Wrap
                 text: "No entry for “" + root.query.trim() + "”."
@@ -846,6 +858,7 @@ Item {
                 font.bold: true
               }
               Text {
+                textFormat: Text.PlainText
                 width: parent.width
                 wrapMode: Text.Wrap
                 visible: (root.result.suggestions || []).length === 0
@@ -856,6 +869,7 @@ Item {
                 font.pixelSize: Style.font.body
               }
               Text {
+                textFormat: Text.PlainText
                 visible: (root.result.suggestions || []).length > 0
                 text: "Did you mean"
                 color: root.foreground
@@ -886,6 +900,7 @@ Item {
               visible: root.query.trim().length === 0 && !root.reading
 
               Text {
+                textFormat: Text.PlainText
                 width: parent.width
                 wrapMode: Text.Wrap
                 text: Model.tapHint(root.service ? root.service.tapStatus : null)
@@ -896,6 +911,7 @@ Item {
                 lineHeight: 1.2
               }
               Text {
+                textFormat: Text.PlainText
                 visible: root.recents.length > 0
                 text: "Recent"
                 color: root.foreground
@@ -967,6 +983,7 @@ Item {
 
           Text {
             id: legend
+            textFormat: Text.PlainText
             anchors.left: parent.left
             anchors.right: copyPill.visible ? copyPill.left : parent.right
             anchors.rightMargin: Style.spacing.lg
