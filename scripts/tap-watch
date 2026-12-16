@@ -16,6 +16,7 @@ Prints one JSON status line to stdout whenever the set of touchpads changes:
 import json
 import os
 import selectors
+import signal
 import struct
 import subprocess
 import sys
@@ -27,6 +28,9 @@ USER_CONFIG = os.path.join(
     os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "wordtap", "config.json")
 COMMAND = [os.path.join(HERE, "lookup-at-cursor")]
 RESCAN_S = 3   # how often to re-read the config, look for touchpads and ask logind about the session
+# lookup-at-cursor stops itself, and everything it started, at its own 15 s deadline. One still
+# running past this one is killed with its whole process group.
+JOB_DEADLINE_S = 20
 
 EV_KEY, EV_ABS = 0x01, 0x03
 BTN_LEFT, BTN_RIGHT, BTN_MIDDLE = 0x110, 0x111, 0x112
@@ -196,8 +200,18 @@ def session_active():
 
 
 def launch():
-    subprocess.Popen(COMMAND, start_new_session=True, stdin=subprocess.DEVNULL,
-                     stdout=subprocess.DEVNULL)
+    # A session of its own: the lookup and every helper it starts share one process group.
+    return subprocess.Popen(COMMAND, start_new_session=True, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL)
+
+
+def stop(job, sig):
+    """Signal a lookup's whole process group, unless it has already finished and been reaped."""
+    if job is not None and job.poll() is None:
+        try:
+            os.killpg(job.pid, sig)
+        except OSError:
+            pass
 
 
 def main():
@@ -205,8 +219,11 @@ def main():
     parent = os.getppid()
     sel = selectors.DefaultSelector()
     pads = {}
-    last_fire = last_scan = 0.0
+    last_fire = last_scan = job_start = 0.0
+    job = None     # the lookup running now, if any
     status = None
+    # Stopped by the shell with SIGTERM: unwind, so the finally below stops a running lookup.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
     def log(msg):
         if cfg["debug"]:
@@ -218,71 +235,81 @@ def main():
         os.close(pad.fd)
         log(f"lost {path}")
 
-    while True:
-        # Rescan for config edits and hot-plugged touchpads (Bluetooth, KVMs).
-        if time.monotonic() - last_scan > RESCAN_S:
-            last_scan = time.monotonic()
-            # Exit with the shell: if it died without stopping us, a restarted
-            # shell starts a new watcher and two would fire on every tap.
-            if os.getppid() != parent:
-                return
-            if config_stamp() != stamp:
-                cfg, stamp = load_config(), config_stamp()
-                log(f"config {cfg}")
-            # An open touchpad stays readable after a user switch, so let go of it ourselves,
-            # and open none until logind confirms our session is the active one again.
-            active = session_active()
-            if not active:
-                log("session inactive")
-            wanted = set(find_pads(cfg["devices"])) if cfg["enabled"] and active else set()
-            for path in set(pads) - wanted:
-                drop(path)
-            for path in sorted(wanted - set(pads)):
-                try:
-                    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
-                except OSError as e:
-                    log(f"cannot open {path}: {e}")
-                    continue
-                pads[path] = Pad(path, fd)
-                sel.register(fd, selectors.EVENT_READ, path)
-                log(f"watching {path}")
-            now_status = {"enabled": cfg["enabled"], "touchpads": len(wanted), "readable": len(pads)}
-            if now_status != status:
-                status = now_status
-                print(json.dumps(status), flush=True)
+    try:
+        while True:
+            # Rescan for config edits and hot-plugged touchpads (Bluetooth, KVMs).
+            if time.monotonic() - last_scan > RESCAN_S:
+                last_scan = time.monotonic()
+                # Exit with the shell: if it died without stopping us, a restarted
+                # shell starts a new watcher and two would fire on every tap.
+                if os.getppid() != parent:
+                    return
+                if config_stamp() != stamp:
+                    cfg, stamp = load_config(), config_stamp()
+                    log(f"config {cfg}")
+                # An open touchpad stays readable after a user switch, so let go of it ourselves,
+                # and open none until logind confirms our session is the active one again.
+                active = session_active()
+                if not active:
+                    log("session inactive")
+                wanted = set(find_pads(cfg["devices"])) if cfg["enabled"] and active else set()
+                for path in set(pads) - wanted:
+                    drop(path)
+                for path in sorted(wanted - set(pads)):
+                    try:
+                        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+                    except OSError as e:
+                        log(f"cannot open {path}: {e}")
+                        continue
+                    pads[path] = Pad(path, fd)
+                    sel.register(fd, selectors.EVENT_READ, path)
+                    log(f"watching {path}")
+                now_status = {"enabled": cfg["enabled"], "touchpads": len(wanted), "readable": len(pads)}
+                if now_status != status:
+                    status = now_status
+                    print(json.dumps(status), flush=True)
 
-        for key, _ in sel.select(timeout=1):
-            if not pads:
-                break   # dropped below, after a user switch
-            pad = pads.get(key.data)
-            if pad is None:
-                continue
-            try:
-                data = os.read(pad.fd, EVENT.size * 64)
-            except BlockingIOError:
-                continue
-            except OSError:
-                drop(pad.path)
-                continue
-            for off in range(0, len(data) - EVENT.size + 1, EVENT.size):
-                _, _, etype, code, value = EVENT.unpack_from(data, off)
-                now = time.monotonic()
-                touch = pad.feed(etype, code, value, now)
-                if touch is None:
+            for key, _ in sel.select(timeout=1):
+                if not pads:
+                    break   # dropped below, after a user switch
+                pad = pads.get(key.data)
+                if pad is None:
                     continue
-                log("touch: fingers={fingers} ms={ms:.0f} moved={moved:.1f}mm clicked={clicked}".format(**touch))
-                if is_tap(touch, cfg) and (now - last_fire) * 1000 >= cfg["cooldown_ms"]:
-                    if not session_active():
-                        # Another user may be at the seat: close every pad now, not at the
-                        # next rescan, and rescan at once so the status line says so.
-                        log("session inactive at tap")
-                        for path in list(pads):
-                            drop(path)
-                        last_scan = 0.0
-                        break
-                    last_fire = now
-                    log("tap")
-                    launch()
+                try:
+                    data = os.read(pad.fd, EVENT.size * 64)
+                except BlockingIOError:
+                    continue
+                except OSError:
+                    drop(pad.path)
+                    continue
+                for off in range(0, len(data) - EVENT.size + 1, EVENT.size):
+                    _, _, etype, code, value = EVENT.unpack_from(data, off)
+                    now = time.monotonic()
+                    touch = pad.feed(etype, code, value, now)
+                    if touch is None:
+                        continue
+                    log("touch: fingers={fingers} ms={ms:.0f} moved={moved:.1f}mm clicked={clicked}".format(**touch))
+                    if is_tap(touch, cfg) and (now - last_fire) * 1000 >= cfg["cooldown_ms"]:
+                        if not session_active():
+                            # Another user may be at the seat: close every pad now, not at the
+                            # next rescan, and rescan at once so the status line says so.
+                            log("session inactive at tap")
+                            for path in list(pads):
+                                drop(path)
+                            last_scan = 0.0
+                            break
+                        if job is not None and job.poll() is None:
+                            log("tap ignored: a lookup is still running")
+                            continue
+                        last_fire = now
+                        log("tap")
+                        job, job_start = launch(), now
+
+            if job is not None and job.poll() is None and time.monotonic() - job_start > JOB_DEADLINE_S:
+                log("lookup past its deadline: killing it")
+                stop(job, signal.SIGKILL)
+    finally:
+        stop(job, signal.SIGTERM)
 
 
 if __name__ == "__main__":

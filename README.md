@@ -47,7 +47,7 @@ All ship with Omarchy; nothing to install on a stock system.
 | Needed for | Packages |
 |---|---|
 | Popup and dictionary engine | `jq`, `sqlite`, `xz`, `curl` |
-| Reading the word under the pointer | `grim`, `imagemagick`, `tesseract`, `tesseract-data-eng`, `wl-clipboard` (optional: the Latin-script model, see Accents) |
+| Reading the word under the pointer | `grim`, `imagemagick`, `tesseract`, `tesseract-data-eng`, `wl-clipboard`, `util-linux` (optional: the Latin-script model, see Accents) |
 | Tap detection | `python3` (standard library only) and read access to your touchpad (below) |
 
 ### Touchpad access (once)

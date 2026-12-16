@@ -80,7 +80,8 @@ print(json.dumps(m.session_active()))
 })
 
 // Runs the real main loop against a FIFO standing in for a touchpad. session_active answers from a
-// script ("y"/"n" per call), taps are written as evdev frames, and lookups are counted instead of run.
+// script ("y"/"n" per call) and taps are written as evdev frames. Lookups are counted instead of run,
+// or with plan.job, run as a stand-in that never finishes (with no cooldown between taps).
 const loop = `
 import importlib.machinery, importlib.util, json, os, struct, sys, tempfile
 loader = importlib.machinery.SourceFileLoader("tapwatch", sys.argv[1])
@@ -93,9 +94,23 @@ answers = iter(plan["active"])
 m.session_active = lambda: next(answers, "n") == "y"
 m.find_pads = lambda names: [pad]
 m.RESCAN_S = 0
-fired, opened, closed = [], [], []
-m.launch = lambda: fired.append(1)
+fired, opened, closed, jobs = [], [], [], []
 m.COMMAND = ["/bin/true"]   # never the real lookup, whatever the code under test calls
+if plan.get("job"):
+    log, job = os.path.join(d, "jobs"), os.path.join(d, "job")
+    with open(job, "w") as f:
+        f.write("#!/bin/sh\\necho $$ >>" + log + "\\nexec /usr/bin/sleep 60\\n")
+    os.chmod(job, 0o755)
+    m.COMMAND = [job]
+    real_launch = m.launch
+    def spy_launch():
+        j = real_launch(); jobs.append(j); fired.append(1); return j
+    m.launch = spy_launch
+    cfg = m.load_config(); cfg["cooldown_ms"] = 0
+    m.load_config = lambda: cfg
+    if "deadline" in plan: m.JOB_DEADLINE_S = plan["deadline"]
+else:
+    m.launch = lambda: fired.append(1)
 real_open, real_close = os.open, os.close
 def spy_open(path, *a):
     fd = real_open(path, *a)
@@ -112,7 +127,17 @@ E = m.EVENT.pack
 tap = b"".join([E(0, 0, m.EV_KEY, m.BTN_TOUCH, 1), E(0, 0, m.EV_KEY, 0x14E, 1), E(0, 0, m.EV_KEY, m.BTN_TOUCH, 0)])
 os.write(writer, tap * plan["taps"])
 m.main()
-print(json.dumps({"fired": len(fired), "opened": len(opened), "closed": len(closed)}))
+out = {"fired": len(fired), "opened": len(opened), "closed": len(closed)}
+if plan.get("job"):
+    codes = []
+    for j in jobs:
+        if j is None: codes.append(None); continue
+        try:
+            j.wait(timeout=3); codes.append(j.returncode)
+        except Exception:
+            j.kill(); j.wait(); codes.append("still running")
+    out = {"fired": len(fired), "codes": codes}
+print(json.dumps(out))
 `
 function watch(plan) {
   const out = execFileSync("python3", ["-I", "-B", "-c", loop, script, JSON.stringify(plan)], { encoding: "utf8" })
@@ -137,4 +162,17 @@ test("a tap that arrives after a user switch closes the pads and looks nothing u
 test("a tap in the active session looks the word up", () => {
   const { result } = watch({ active: ["y", "y"], loops: 1, taps: 1 })
   assert.deepEqual(result, { fired: 1, opened: 1, closed: 0 })
+})
+
+// A tap while a lookup still runs does nothing: one lookup at a time, whatever the cooldown.
+// When the watcher exits it stops the lookup it started (SIGTERM to its process group).
+test("one lookup at a time, and the watcher stops it when it exits", () => {
+  const { result } = watch({ active: ["y", "y", "y", "y"], loops: 1, taps: 3, job: true })
+  assert.deepEqual(result, { fired: 1, codes: [-15] })
+})
+
+// A lookup stops itself at its own deadline; one still running past the watcher's is killed.
+test("a lookup still running past the deadline is killed", () => {
+  const { result } = watch({ active: ["y", "y"], loops: 3, taps: 1, job: true, deadline: 0.3 })
+  assert.deepEqual(result, { fired: 1, codes: [-9] })
 })

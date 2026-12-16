@@ -1,0 +1,126 @@
+"use strict"
+// scripts/lookup-at-cursor as tap-watch or a key binding runs it, with stand-ins for the desktop
+// (hyprctl, grim, wl-paste, summon) and, where a test needs it, a tesseract that never finishes. A
+// lookup has an overall deadline, stops every helper it started when it ends, and runs one at a time.
+const test = require("node:test")
+const assert = require("node:assert/strict")
+const fs = require("fs")
+const os = require("os")
+const path = require("path")
+const { spawn, spawnSync } = require("child_process")
+
+const root = path.join(__dirname, "..")
+const have = (cmd) => spawnSync("sh", ["-c", `command -v ${cmd}`]).status === 0
+const needs = ["jq", "setsid", "flock", "timeout"].filter((c) => !have(c))
+const skip = needs.length > 0 && "needs " + needs.join(", ")
+const skipOcr = skip || (!have("magick") && "needs imagemagick")
+const DEADLINE = 2
+
+// grim: "hang" never returns; "shot" hands back a fixture as the screenshot.
+// tesseract: "hang" never returns; "real" is the installed one.
+function sandbox({ grim, tesseract = "real", deadline = DEADLINE }) {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "wordtap-jobs-"))
+  for (const sub of ["scripts", "bin", "log", "run", "tmp", "cfg", "data"]) fs.mkdirSync(path.join(d, sub), { mode: 0o700 })
+  const src = fs.readFileSync(path.join(root, "scripts/lookup-at-cursor"), "utf8")
+  fs.writeFileSync(path.join(d, "scripts/lookup-at-cursor"), src.replace(/^DEADLINE=\d+/m, `DEADLINE=${deadline}`), { mode: 0o755 })
+  const sh = (name, body) => fs.writeFileSync(path.join(d, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+  sh("scripts/summon", `printf '%s\\n' "\${1:-handoff}" >>"$WT_LOG/summon"; [ $# -eq 0 ] && cat >/dev/null; exit 0`)
+  sh("bin/hyprctl", `case "$1" in
+  cursorpos) echo "400, 40" ;;
+  monitors) echo '[{"x":0,"y":0,"width":1920,"height":1080,"scale":1,"transform":0}]' ;;
+esac`)
+  sh("bin/wl-paste", "exit 0")
+  sh("bin/grim", grim === "hang"
+    ? `echo $$ >>"$WT_LOG/grim"; exec /usr/bin/sleep 60`
+    : `echo $$ >>"$WT_LOG/grim"; cat >/dev/null; cp "${path.join(__dirname, "fixtures/phrase/light-mono.png")}" "$3"`)
+  if (tesseract === "hang") sh("bin/tesseract", `echo $$ >>"$WT_LOG/tesseract"; exec /usr/bin/sleep 60`)
+  const env = {
+    PATH: `${path.join(d, "bin")}:/usr/bin:/bin`, HOME: d, WT_LOG: path.join(d, "log"),
+    XDG_RUNTIME_DIR: path.join(d, "run"), TMPDIR: path.join(d, "tmp"),
+    XDG_CONFIG_HOME: path.join(d, "cfg"), XDG_DATA_HOME: path.join(d, "data"),
+  }
+  const script = path.join(d, "scripts/lookup-at-cursor")
+  const log = (name) => {
+    try { return fs.readFileSync(path.join(d, "log", name), "utf8").trim().split("\n").filter(Boolean) } catch { return [] }
+  }
+  const pids = () => [...log("grim"), ...log("tesseract")].map(Number)
+  const done = () => {
+    for (const pid of pids()) try { process.kill(pid, "SIGKILL") } catch {}
+    fs.rmSync(d, { recursive: true, force: true })
+  }
+  return { d, env, script, log, pids, done }
+}
+
+function run(box) {
+  const t0 = Date.now()
+  const r = spawnSync("bash", [box.script], { env: box.env, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", timeout: 15000 })
+  return { ...r, seconds: (Date.now() - t0) / 1000 }
+}
+
+// Processes still in the session the lookup started (it leads its own; see setsid in the script).
+const inSession = (sid) => fs.readdirSync("/proc").filter((p) => /^\d+$/.test(p)).filter((p) => {
+  try { return fs.readFileSync(`/proc/${p}/stat`, "utf8").replace(/^.*\) /, "").split(" ")[3] === String(sid) } catch { return false }
+})
+
+const alive = (pid) => {
+  try { return !/^\S+ \(.*\) Z/.test(fs.readFileSync(`/proc/${pid}/stat`, "utf8")) } catch { return false }
+}
+async function gone(pids) {
+  for (let i = 0; i < 20 && pids.some(alive); i++) await new Promise((r) => setTimeout(r, 100))
+  return pids.filter(alive)
+}
+
+test("a capture that never returns is stopped at the deadline, with nothing left behind", { skip }, async () => {
+  const box = sandbox({ grim: "hang" })
+  try {
+    const r = run(box)
+    assert.equal(r.error, undefined, "the lookup must end on its own")
+    assert.ok(r.seconds < DEADLINE + 3, `took ${r.seconds}s`)
+    assert.equal(box.pids().length, 1)
+    assert.deepEqual(await gone(box.pids()), [], "grim is stopped with it")
+    assert.deepEqual(fs.readdirSync(box.env.TMPDIR), [], "the screenshot directory is removed")
+  } finally { box.done() }
+})
+
+test("OCR that never returns is stopped at the deadline, and the card taken back down", { skip: skipOcr }, async () => {
+  const box = sandbox({ grim: "shot", tesseract: "hang" })
+  try {
+    const r = run(box)
+    assert.equal(r.error, undefined, "the lookup must end on its own")
+    assert.ok(r.seconds < DEADLINE + 3, `took ${r.seconds}s`)
+    assert.ok(box.log("tesseract").length >= 1, "tesseract ran")
+    assert.deepEqual(await gone(box.pids()), [], "every tesseract run (in background pipelines) is stopped")
+    assert.deepEqual(box.log("summon"), ["--reading", "--cancel"])
+    assert.deepEqual(fs.readdirSync(box.env.TMPDIR), [], "the screenshot directory is removed")
+  } finally { box.done() }
+})
+
+test("a second lookup while one runs does nothing", { skip }, async () => {
+  const box = sandbox({ grim: "hang" })
+  try {
+    const first = spawn("bash", [box.script], { env: box.env, stdio: "ignore" })
+    const ended = new Promise((r) => first.on("exit", r))
+    for (let i = 0; i < 50 && box.log("grim").length === 0; i++) await new Promise((r) => setTimeout(r, 50))
+    assert.equal(box.log("grim").length, 1, "the first lookup is capturing")
+    const second = run(box)
+    assert.equal(second.status, 0, second.stderr)
+    assert.ok(second.seconds < 1.5, `the second returned at once (${second.seconds}s)`)
+    assert.equal(box.log("grim").length, 1, "the second never captured")
+    first.kill("SIGKILL")
+    await ended
+  } finally { box.done() }
+})
+
+test("a lookup that finishes returns at once and leaves nothing running", { skip: skipOcr || (!have("tesseract") && "needs tesseract") }, async () => {
+  const box = sandbox({ grim: "shot", deadline: 30 })
+  try {
+    const r = run(box)
+    assert.equal(r.error, undefined)
+    assert.equal(r.status, 0, r.stderr)
+    assert.ok(r.seconds < 10, `waited ${r.seconds}s: a bare wait also waits for the deadline timer`)
+    assert.equal(box.log("summon")[0], "--reading")
+    assert.equal(box.log("summon").length, 2, "then the word, or the card taken down")
+    assert.deepEqual(inSession(r.pid), [], "no helper or timer outlives the lookup")
+    assert.deepEqual(fs.readdirSync(box.env.TMPDIR), [])
+  } finally { box.done() }
+})

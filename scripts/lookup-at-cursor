@@ -13,12 +13,35 @@
 #   lookup-at-cursor X Y SHOT.png < SEL   testing: SHOT.png stands in for the screen
 #                                         and SEL for the highlight; prints the query
 #
-# Requires: grim, imagemagick (magick), tesseract + tesseract-data-eng, wl-paste, jq, iconv.
+# One lookup runs at a time (a tap or key press while one runs does nothing), and each stops, with
+# every helper it started, after DEADLINE seconds.
+#
+# Requires: grim, imagemagick (magick), tesseract + tesseract-data-eng, wl-paste, jq, iconv,
+# util-linux (setsid, flock), coreutils (timeout).
 set -uo pipefail
 ARGC=$#
+DEADLINE=15          # seconds a lookup may take in all, OCR and hand-off to the card included
+
+# A process group of our own, so the deadline and the cleanup below reach every helper we start,
+# tesseract inside its background pipelines included. tap-watch starts us leading one; a key
+# binding may not, so then start a new session (setsid keeps our PID: we lead no group yet).
+own_group() { local s pg; s="$(</proc/$$/stat)"; read -r _ _ pg _ <<<"${s##*) }"; [[ "$pg" == "$$" ]]; }
+if ! own_group && [[ -z "${WORDTAP_SETSID:-}" ]]; then
+  WORDTAP_SETSID=1 exec setsid -- "$BASH" "${BASH_SOURCE[0]}" "$@"
+fi
+grouped=0; own_group && grouped=1
+
 # A UTF-8 locale, whatever the user's, so awk compares "Hôtel" letter by letter.
 export LC_ALL=C.UTF-8
 umask 077   # the screenshot and OCR files are ours alone
+
+# One at a time. The testing mode (three arguments) reads no screen and takes no lock.
+lockfd=""
+if (( ARGC != 3 )) && [[ -n "${XDG_RUNTIME_DIR:-}" ]]; then
+  lockdir="$XDG_RUNTIME_DIR/wordtap"
+  [[ ! -L "$lockdir" ]] && mkdir -p -m 700 -- "$lockdir" && [[ -d "$lockdir" && -O "$lockdir" ]] || exit 0
+  { exec {lockfd}>>"$lockdir/lookup.lock"; } 2>/dev/null && flock -n "$lockfd" || exit 0
+fi
 
 W=500 H=70 SCALE=3   # capture box around the cursor (px) and OCR upscale
 MAX_DIST=10          # how far (screen px) the cursor may be from a word
@@ -27,13 +50,25 @@ MAX_PHRASE_WORDS=8   # longest highlighted phrase a tap picks up
 tmp="$(mktemp -d)"
 summon="$(dirname "${BASH_SOURCE[0]}")/summon"
 opened=0 handed=0   # whether the card is already up (reading), and whether the word has gone to it
+timer=""
 cleanup() {
+  # First stop every helper still running (OCR in the background, the deadline timer), sparing
+  # ourselves, then remove the screenshot.
+  trap '' TERM
+  if (( grouped )); then kill -TERM -- "-$$" 2>/dev/null; elif [[ -n "$timer" ]]; then kill "$timer" 2>/dev/null; fi
+  trap - TERM
   rm -rf -- "$tmp"
+  [[ -n "$lockfd" ]] && exec {lockfd}>&-
   # No word found: take the card back down instead of leaving it on "Reading...".
-  (( opened && ! handed )) && "$summon" --cancel
+  (( opened && ! handed )) && timeout -k 1 3 "$summon" --cancel
   return 0
 }
 trap cleanup EXIT
+# The deadline: stop the lookup and everything in its group. The cleanup above runs on the way out.
+( sleep "$DEADLINE"; if (( grouped )); then kill -TERM -- "-$$"; else kill -TERM "$$"; fi ) 2>/dev/null &
+timer=$!
+# Wait for these background jobs only (a bare `wait` would also wait for the deadline timer).
+wait_for() { (( $# )) && wait "$@"; return 0; }
 
 if (( $# >= 2 )); then cx=$1 cy=$2; else read -r cx cy < <(hyprctl cursorpos | tr -d ,); fi
 
@@ -183,11 +218,11 @@ fi
 # no word, so a plain tap skips it when the plain reading has the word: less work, and on a busy
 # machine (where parallel OCR runs only fight over the CPU) the answer arrives sooner.
 if (( staged )); then
-  wait "${plainpids[@]}"
-  ( best_pick plain ) || { launch_local; wait "${localpids[@]}"; }
+  wait_for "${plainpids[@]}"
+  ( best_pick plain ) || { launch_local; wait_for "${localpids[@]}"; }
 else
   launch_local
-  wait
+  wait_for "${plainpids[@]}" "${localpids[@]}" ${apid:+"$apid"}
 fi
 
 best_pick plain || best_pick local \
