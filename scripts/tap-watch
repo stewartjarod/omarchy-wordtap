@@ -26,6 +26,7 @@ DEFAULTS = os.path.join(HERE, "..", "defaults.json")
 USER_CONFIG = os.path.join(
     os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "wordtap", "config.json")
 COMMAND = [os.path.join(HERE, "lookup-at-cursor")]
+RESCAN_S = 3   # how often to re-read the config, look for touchpads and ask logind about the session
 
 EV_KEY, EV_ABS = 0x01, 0x03
 BTN_LEFT, BTN_RIGHT, BTN_MIDDLE = 0x110, 0x111, 0x112
@@ -181,17 +182,22 @@ def find_pads(names):
 
 
 def session_active():
-    """True unless logind says our login session is in the background (another user switched in).
-    Without logind, or outside a session, there is nothing to ask: stay on."""
-    sid = os.environ.get("XDG_SESSION_ID")
-    if not sid:
-        return True
+    """True only when logind confirms that our login session is the active one on its seat.
+    Anything else (another user switched in, no logind, an error, no answer) counts as inactive:
+    a touchpad is read only while it provably belongs to the person at the seat. Without
+    XDG_SESSION_ID, logind's "auto" is the caller's session, else this user's display session."""
+    sid = os.environ.get("XDG_SESSION_ID") or "auto"
     try:
-        out = subprocess.run(["loginctl", "show-session", sid, "-p", "Active", "--value"],
-                             capture_output=True, text=True, timeout=2, stdin=subprocess.DEVNULL).stdout.strip()
+        r = subprocess.run(["loginctl", "show-session", sid, "-p", "Active", "--value"],
+                           capture_output=True, text=True, timeout=2, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
-        return True
-    return out != "no"
+        return False
+    return r.returncode == 0 and r.stdout.strip() == "yes"
+
+
+def launch():
+    subprocess.Popen(COMMAND, start_new_session=True, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL)
 
 
 def main():
@@ -214,7 +220,7 @@ def main():
 
     while True:
         # Rescan for config edits and hot-plugged touchpads (Bluetooth, KVMs).
-        if time.monotonic() - last_scan > 3:
+        if time.monotonic() - last_scan > RESCAN_S:
             last_scan = time.monotonic()
             # Exit with the shell: if it died without stopping us, a restarted
             # shell starts a new watcher and two would fire on every tap.
@@ -223,7 +229,8 @@ def main():
             if config_stamp() != stamp:
                 cfg, stamp = load_config(), config_stamp()
                 log(f"config {cfg}")
-            # An open touchpad stays readable after a user switch, so let go of it ourselves.
+            # An open touchpad stays readable after a user switch, so let go of it ourselves,
+            # and open none until logind confirms our session is the active one again.
             active = session_active()
             if not active:
                 log("session inactive")
@@ -245,6 +252,8 @@ def main():
                 print(json.dumps(status), flush=True)
 
         for key, _ in sel.select(timeout=1):
+            if not pads:
+                break   # dropped below, after a user switch
             pad = pads.get(key.data)
             if pad is None:
                 continue
@@ -264,11 +273,16 @@ def main():
                 log("touch: fingers={fingers} ms={ms:.0f} moved={moved:.1f}mm clicked={clicked}".format(**touch))
                 if is_tap(touch, cfg) and (now - last_fire) * 1000 >= cfg["cooldown_ms"]:
                     if not session_active():
-                        continue
+                        # Another user may be at the seat: close every pad now, not at the
+                        # next rescan, and rescan at once so the status line says so.
+                        log("session inactive at tap")
+                        for path in list(pads):
+                            drop(path)
+                        last_scan = 0.0
+                        break
                     last_fire = now
                     log("tap")
-                    subprocess.Popen(COMMAND, start_new_session=True, stdin=subprocess.DEVNULL,
-                                     stdout=subprocess.DEVNULL)
+                    launch()
 
 
 if __name__ == "__main__":
