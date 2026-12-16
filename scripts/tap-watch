@@ -222,9 +222,8 @@ def main():
     last_fire = last_scan = job_start = 0.0
     job = None     # the lookup running now, if any
     status = None
-    # On SIGTERM (a plain `kill`, or the Process set to running: false), unwind so the finally
-    # below stops a running lookup. When the shell exits or reloads it SIGKILLs us instead: no
-    # finally runs, and a running lookup ends at its own deadline.
+    # On SIGTERM, unwind so the finally below stops a running lookup. If the watcher dies without
+    # running it (SIGKILL, or the shell going away), a running lookup ends at its own deadline.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
     def log(msg):

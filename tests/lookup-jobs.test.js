@@ -107,6 +107,7 @@ test("a helper that ignores SIGTERM is killed too, and the next lookup still run
     assert.ok(r.seconds < DEADLINE + 3, `took ${r.seconds}s`)
     assert.ok(box.log("tesseract").length >= 1, "tesseract ran")
     assert.deepEqual(await gone(box.pids()), [], "the stubborn tesseract is killed")
+    assert.deepEqual(fs.readdirSync(box.env.TMPDIR), [], "the screenshot directory is removed")
     const again = run(box)
     assert.equal(again.error, undefined)
     assert.equal(box.log("grim").length, 2, "the next lookup captured: the lock was released")
