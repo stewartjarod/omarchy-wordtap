@@ -251,13 +251,15 @@ Item {
   property bool _pendingOnline: false
 
   // Look q up. online: also ask the configured online sources; only searchOnline passes it.
-  // Set from each answer: true when the user turned confirmation off ("confirmOnline": false), so
-  // a lookup asks the online sources straight away instead of after the offline answer.
+  // A hint from the last answer: the user turned confirmation off ("confirmOnline": false), so a
+  // lookup will go online and the offline answer is worth showing meanwhile. Only a hint: whether a
+  // lookup goes online is decided by dict-lookup, from the config as it is at that moment.
   property bool autoOnline: false
 
+  // online: true only from searchOnline (the user confirmed). Anything else passes "auto".
   function runLookup(q, online) {
     root._pending = q
-    root._pendingOnline = online === true || root.autoOnline
+    root._pendingOnline = online === true
     root.loading = true
     if (lookupProc.running) root._relaunch = true
     else _launch()
@@ -280,9 +282,10 @@ Item {
 
   // The lookup's whole environment: the text, and whether it may go online. Only this decides:
   // control variables the shell itself may have inherited are unset (null).
-  function _env(online) {
+  // mode: "1" (the user confirmed), "auto" (dict-lookup decides from the config) or null (offline).
+  function _env(mode) {
     var env = ({ WORDTAP_QUERY: root._pending, WORDTAP_ONLY: null, WORDTAP_ACCENT_RETRY: null, WORDTAP_SETSID: null })
-    env.WORDTAP_ONLINE = online ? "1" : null
+    env.WORDTAP_ONLINE = mode === "1" || mode === "auto" ? mode : null
     return env
   }
 
@@ -290,13 +293,13 @@ Item {
     if (root._pending.trim().length === 0) { root.loading = false; return }
     // Absolute interpreter path: never resolve `bash` through an inherited PATH. The query goes in the
     // environment, which only this user can read; any local user can read a command line.
-    lookupProc.environment = _env(root._pendingOnline)
+    lookupProc.environment = _env(root._pendingOnline ? "1" : "auto")
     lookupProc.command = ["/usr/bin/bash", root.scriptPath]
     watchdog.restart()
     lookupProc.running = true
     // Going online takes a second; the offline answer takes a fraction of one. Show it meanwhile.
-    if (root._pendingOnline && !previewProc.running) {
-      previewProc.environment = _env(false)
+    if ((root._pendingOnline || root.autoOnline) && !previewProc.running) {
+      previewProc.environment = _env(null)
       previewProc.command = lookupProc.command
       previewProc.running = true
     }
@@ -328,10 +331,6 @@ Item {
     if (root._pending && root._pending !== (r.query || "")) root._relaunch = true
     else {
       root.loading = false
-      // The user turned confirmation off ("confirmOnline": false): ask the online sources at once.
-      if (r.confirmOnline === false && !r.onlineUsed) Qt.callLater(function () {
-        if (root.onlineOffer && root.result.confirmOnline === false) root.searchOnline()
-      })
     }
   }
 
