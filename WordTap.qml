@@ -3,8 +3,10 @@
 // Summoned with {handoff:true} by scripts/summon, on behalf of scripts/lookup-at-cursor
 // (three-finger tap, run by Service.qml's tap watcher) or scripts/lookup-selection (a hotkey);
 // the text itself waits in a private file, never on a command line. It asks
-// scripts/dict-lookup to consult every configured source in order and renders
-// each as its own section. Everything is drawn with the shell's theme tokens,
+// scripts/dict-lookup to consult the configured sources in order and renders
+// each as its own section. Every lookup is offline (the bundled Webster's); online sources, when
+// configured, are asked only after the user confirms on a row that shows the exact text and every
+// host it goes to (searchOnline, the one place that allows it). Everything is drawn with the shell's theme tokens,
 // so it follows the active Omarchy theme. Esc, click-away and right-click
 // dismiss it.
 //
@@ -229,66 +231,54 @@ Item {
   readonly property int lookupTimeoutMs: 10000
   readonly property int maxOutputChars: 2000000
 
-  property bool _fastShown: false
-  property bool _fastAgain: false
+  property bool _pendingOnline: false
 
-  // The offline Webster's alone, in parallel with the full lookup: it answers in a fraction of a
-  // second, so a definition is on screen while the online sources are still on their way. Only a hit
-  // is shown; a miss waits for the full answer.
-  Process {
-    id: fastProc
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        var r
-        try { r = JSON.parse(text) } catch (e) { return }
-        if (!root.loading || !r.found || root.tab) return          // the full answer is already in
-        if (root._pending !== (r.query || "")) return              // a newer query has taken over
-        root.result = r
-        root.tabIndex = 0
-        root._fastShown = true
-        root.resultSerial += 1
-      }
-    }
-    onRunningChanged: if (!running && root._fastAgain) { root._fastAgain = false; root._launchFast() }
-  }
-  function _launchFast() {
-    fastProc.environment = ({ WORDTAP_QUERY: root._pending, WORDTAP_ONLY: "webster1913" })
-    fastProc.command = ["/usr/bin/bash", root.scriptPath]
-    fastProc.running = true
-  }
-
-  function runLookup(q) {
+  // Look q up. online: also ask the configured online sources; only searchOnline passes it.
+  function runLookup(q, online) {
     root._pending = q
+    root._pendingOnline = online === true
     root.loading = true
-    root._fastShown = false
-    if (fastProc.running) root._fastAgain = true
-    else _launchFast()
     if (lookupProc.running) root._relaunch = true
     else _launch()
+  }
+
+  // The configured online sources, when the answer on screen is the offline one for this exact
+  // text. The offer row names them, with their hosts, next to the text.
+  readonly property var onlineSources: root.result.online || []
+  readonly property bool onlineOffer: root.query.trim().length > 0 && !root.loading && !root.reading
+    && root.result.query === root.query && !root.result.onlineUsed && root.onlineSources.length > 0
+  function onlineHosts() {
+    var h = []
+    root.onlineSources.forEach(function (s) { (s.hosts || []).forEach(function (x) { if (h.indexOf(x) < 0) h.push(x) }) })
+    return h
+  }
+  // The user confirmed sending the text shown in the offer row (Ctrl+Enter or a click on it).
+  function searchOnline() {
+    if (root.onlineOffer) runLookup(root.query, true)
   }
 
   function _launch() {
     if (root._pending.trim().length === 0) { root.loading = false; return }
     // Absolute interpreter path: never resolve `bash` through an inherited PATH. The query goes in the
     // environment, which only this user can read; any local user can read a command line.
-    lookupProc.environment = ({ WORDTAP_QUERY: root._pending })
+    var env = ({ WORDTAP_QUERY: root._pending })
+    if (root._pendingOnline) env.WORDTAP_ONLINE = "1"
+    lookupProc.environment = env
     lookupProc.command = ["/usr/bin/bash", root.scriptPath]
     watchdog.restart()
     lookupProc.running = true
   }
 
-  // The full answer. If the offline Webster's already answered, or the user chose a source, stay on that
-  // source (by id, since more tabs may have appeared beside it) instead of flipping the page under them.
+  // The answer. If the user chose a source, stay on it (by id, since more tabs may have appeared
+  // beside it) instead of flipping the page under them.
   function _finish(r) {
     watchdog.stop()
-    var keep = (root.userTab || root._fastShown) && root.tab ? root.tab.id : ""
+    var keep = root.userTab && root.tab ? root.tab.id : ""
     root.result = r
     root.tabIndex = 0
     const tabs = Model.buildView(r).tabs
     for (let i = 0; keep && i < tabs.length; i++) if (tabs[i].id === keep) root.tabIndex = i
-    if (!(root._fastShown && keep && tabs[root.tabIndex] && tabs[root.tabIndex].id === keep)) root.resultSerial += 1
-    root._fastShown = false
+    root.resultSerial += 1
     if (r.found) rememberWord(r.word || r.query || "")
     if (root._pending && root._pending !== (r.query || "")) root._relaunch = true
     else root.loading = false
@@ -556,6 +546,7 @@ Item {
                 if (n < root.view.tabs.length) { root.userTab = true; root.tabIndex = n }
                 e.accepted = true
               }
+              else if (ctrl && (e.key === Qt.Key_Return || e.key === Qt.Key_Enter)) { root.searchOnline(); e.accepted = true }
               else if (ctrl && e.key === Qt.Key_E) { root.showEtymology = !root.showEtymology; e.accepted = true }
               else if (ctrl && e.key === Qt.Key_M) { root.showAllSenses = !root.showAllSenses; e.accepted = true }
               else if (ctrl && (e.modifiers & Qt.ShiftModifier) && e.key === Qt.Key_C) { root.copyDefinition(); e.accepted = true }
@@ -623,6 +614,32 @@ Item {
             spacing: Style.spacing.xxl
             opacity: scroller.settle
             transform: Translate { y: (1 - scroller.settle) * Style.space(5) }
+
+            // --- online offer: the exact text, and every host it would go to ---------
+            Column {
+              id: onlineRow
+              width: parent.width
+              spacing: Style.spacing.xs
+              visible: root.onlineOffer
+              Pill {
+                link: true
+                muted: false
+                label: "Search online for “" + root.query.trim() + "” (Ctrl+Enter)"
+                width: Math.min(implicitWidth, parent.width)
+                onClicked: root.searchOnline()
+              }
+              Text {
+                textFormat: Text.PlainText
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: "Sends this text to " + root.onlineHosts().join(", ") + " ("
+                  + root.onlineSources.map(function (s) { return s.name }).join(", ") + "). Nothing is sent until you do."
+                color: root.foreground
+                opacity: 0.6
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+              }
+            }
 
             // --- word, pronunciation, morphemes -----------------------
             Column {
@@ -989,8 +1006,9 @@ Item {
             anchors.rightMargin: Style.spacing.lg
             anchors.verticalCenter: parent.verticalCenter
             elide: Text.ElideRight
-            text: !root.tab ? "Enter look up · Esc"
-              : (root.view.tabs.length > 1 ? "Tab source · " : "Enter look up · ") + "Ctrl+E etymology · Ctrl+M senses · Esc"
+            text: (root.onlineOffer ? "Ctrl+Enter search online · " : "")
+              + (!root.tab ? "Enter look up · Esc"
+              : (root.view.tabs.length > 1 ? "Tab source · " : "Enter look up · ") + "Ctrl+E etymology · Ctrl+M senses · Esc")
             color: root.foreground
             opacity: 0.5
             font.family: root.fontFamily
