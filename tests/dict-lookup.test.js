@@ -72,3 +72,11 @@ test("dict-lookup's cleanup never signals the processes it shares a pipeline wit
     { encoding: "utf8", env: { ...process.env, XDG_CACHE_HOME: fs.mkdtempSync(path.join(os.tmpdir(), "wordtap-pipe-")) } })
   assert.equal(r.stdout.trim(), "0 0", r.stderr)
 })
+
+// Every spelling missing (a 404 each) must fail only those fetches: under set -e a failed `wait` once
+// ended the whole Wiktionary query, so "Philosophy" lost the entries its lowercase spelling had.
+test("a source whose every spelling misses still returns the others' answer", () => {
+  const src = fs.readFileSync(script, "utf8")
+  assert.match(src, /wait "\$\{p\[@\]\}" \|\| true/)
+  assert.match(src, /wait "\$cpid" \|\| true/)
+})

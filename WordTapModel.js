@@ -86,17 +86,18 @@ function splitNote(sense) {
   return out
 }
 
-// The lookup result -> what the popup draws. One tab per source that has entries; each tab is a list of
-// blocks, in reading order:
+// The lookup result -> what the popup draws. One tab per source that has entries, then one
+// "Etymology" tab gathering every source's etymologies (so Tab reaches it like a source). Each tab is a
+// list of blocks, in reading order:
 //   {kind: "parts", text}                            "philo- + -sophy"
 //   {kind: "pos", label, senses: [{n, text}]}        a part of speech (label: "noun", "German adj")
 //   {kind: "article", title, subtitle, senses}       a Wikipedia summary
 //   {kind: "plain", label, senses}                   a Webster's entry
-//   {kind: "etymology", label, text}                 folded away until asked for
+//   {kind: "etymology", label, text, source}        only in the Etymology tab
 // ipa is the first pronunciation any entry carries.
 function buildView(result) {
   var r = result || {}
-  var tabs = [], ipa = ""
+  var tabs = [], ipa = "", etymology = []
   var sections = r.found ? (r.sections || []) : []
   sections.forEach(function (sec) {
     var entries = sec.entries || []
@@ -112,7 +113,7 @@ function buildView(result) {
       } else if (head === "Word parts") {
         blocks.push({ kind: "parts", text: text })
       } else if (/^Etymology( \d+)?$/.test(head)) {
-        blocks.push({ kind: "etymology", label: head, text: text })
+        etymology.push({ kind: "etymology", label: head, text: text, source: String(sec.name || sec.id || "") })
       } else if (sec.id === "wiktionary") {
         var j = head.indexOf(" · ")
         blocks.push({ kind: "pos", label: j < 0 ? head : head.slice(j + 3), senses: parseSenses(text) })
@@ -120,8 +121,9 @@ function buildView(result) {
         blocks.push({ kind: "plain", label: "", senses: parseSenses(text) })
       }
     })
-    tabs.push({ id: String(sec.id || ""), name: String(sec.name || sec.id || ""), blocks: blocks })
+    if (blocks.length) tabs.push({ id: String(sec.id || ""), name: String(sec.name || sec.id || ""), blocks: blocks })
   })
+  if (etymology.length) tabs.push({ id: "etymology", name: "Etymology", blocks: etymology })
   return { word: String(r.word || ""), ipa: ipa, tabs: tabs }
 }
 
