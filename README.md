@@ -1,42 +1,49 @@
 # Word Tap
 
-Tap any word on screen with three fingers and get a macOS-style lookup popup:
-definitions, the word's parts (`un- + believable`), its etymology, and a Wikipedia
-summary for names, places and companies. Themed to your Omarchy theme.
+Tap any word on screen with three fingers and get a macOS-style lookup popup with its definition,
+from the bundled Webster's 1913, offline. Turn on Wiktionary (word parts, etymology, other
+languages) and Wikipedia (names, places, companies) if you want them; each online lookup waits for
+you to confirm it. Themed to your Omarchy theme.
 
 ![Word Tap showing "philosophy"](preview.png)
 
 - **Three-finger tap, anywhere.** Works in any app: the word under the pointer is read off the
   screen (OCR), so nothing is clicked or selected in the app underneath. Tap-to-click can stay off;
-  swipes and three-finger clicks are ignored.
-- **Other languages.** Words without an English entry show their meaning in another language,
-  named: `schön` is *German adj: beautiful, lovely*, `hôtel de ville` *French noun: town hall*.
+  swipes and three-finger clicks are ignored. Taps do nothing while the screen is locked.
+- **Offline by default.** The bundled Webster's 1913 answers every lookup on the machine, with
+  "did you mean" suggestions. Nothing is sent anywhere unless you turn on an online source (below)
+  and then confirm each lookup.
+- **Online sources, opt-in and confirmed.** Add `wiktionary` and/or `wikipedia` to `sources`
+  (see Settings). The card then shows a "Search online for “…”" row naming the exact text and every
+  host it would go to; press `Ctrl+Enter` or click it to send that text. A tap, a hotkey or typing
+  never sends anything by itself.
+  - **Wiktionary** (via [Kaikki.org](https://kaikki.org)'s machine-readable extracts): word parts
+    (`un- + believable`), pronunciation (IPA), etymology, inflections followed to their lemma
+    (`berries` also shows `berry`), proper nouns first for capitalised words (`Paris` the city
+    before `paris` the plant), and words in other languages, named (`schön` is *German adj:
+    beautiful, lovely*). When nothing is found it also asks Wiktionary's search (en.wiktionary.org)
+    for the same letters with accents (`Letzebuergesch` → `Lëtzebuergesch`).
+  - **Wikipedia** summaries for what dictionaries miss: companies, cities, people.
 - **Accents.** The English OCR that ships with Omarchy drops or garbles accents (`schön` becomes
-  `schon`, `grün` becomes `griin`). Two fixes, both automatic once in place:
-  - When a word finds nothing, Wiktionary's search restores accents that were simply lost
-    (`Letzebuergesch` → `Lëtzebuergesch`). It accepts a spelling that differs only by accents.
-  - For accurate reading of accented text in any Latin-alphabet language (é ô ö ë ñ ø ß ...), run
-    `scripts/ocr-accents enable` once. It downloads Tesseract's Latin-script model (89 MB, pinned and
-    checksummed) and taps then take the accents from it. `ocr-accents disable` deletes it.
+  `schon`). For accurate reading of accented text in any Latin-alphabet language (é ô ö ë ñ ø ß ...),
+  run `scripts/ocr-accents enable` once. It downloads Tesseract's Latin-script model (89 MB, pinned
+  and checksummed), and taps use it only while it still matches what was verified.
+  `ocr-accents disable` deletes it.
 - **Phrases too.** Highlight a few words (up to 8), then tap on them to look up the whole phrase:
   `New York City`, `carpe diem`. A highlight somewhere else is ignored; the tap still looks up its
   own word.
-- **Word parts and etymology** from [Wiktionary](https://en.wiktionary.org) (via
-  [Kaikki.org](https://kaikki.org)'s machine-readable extracts). Inflections follow through:
-  `berries` also shows `berry` and where it came from. Capitalised words try the proper noun first
-  (`Paris` the city before `paris` the plant).
-- **Wikipedia summaries** for what dictionaries miss: companies, cities, people.
-- **Webster's 1913**, bundled and fully offline, as a fallback with "did you mean" suggestions.
-- **Reads like a dictionary.** The word with its pronunciation (IPA, from Wiktionary) and its parts,
-  then each part of speech with numbered senses. The first three senses show; the rest are one click
-  away. Etymology stays folded until you ask. Each source is a tab. A tap opens the card beside the
-  pointer, on the monitor you tapped, below it or above when it would not fit; a hotkey lookup
-  centres it. Motion is short and follows the shell's reduced-motion setting.
+- **Reads like a dictionary.** The word with its parts, then each part of speech with numbered
+  senses. The first three senses show; the rest are one click away. Etymology stays folded until
+  you ask. Each source is a tab. A tap opens the card beside the pointer, on the monitor you tapped,
+  below it or above when it would not fit; a hotkey lookup centres it. Motion is short and follows
+  the shell's reduced-motion setting.
 - **Copy** the open tab as plain text with the Copy button or `Ctrl+Shift+C`.
 - **Recent words** (opt-in, see `history` below) show in the empty popup.
-- Type into the search box to look up anything else. Keyboard: `Enter` look up, `Tab` / `Shift+Tab`
-  next / previous source (`Alt+1`…`Alt+9` jump to one), `Ctrl+E` etymology, `Ctrl+M` all senses, `Ctrl+Shift+C` copy, `↑↓ PgUp PgDn`
-  scroll, `Esc` clear / close.
+- Type into the search box to look up anything else. A card opened by a tap takes typing only after
+  you click its search box, so keys still on their way to the app underneath are dropped, never
+  shown or looked up. Keyboard: `Enter` look up, `Ctrl+Enter` search online (when offered),
+  `Tab` / `Shift+Tab` next / previous source (`Alt+1`…`Alt+9` jump to one), `Ctrl+E` etymology,
+  `Ctrl+M` all senses, `Ctrl+Shift+C` copy, `↑↓ PgUp PgDn` scroll, `Esc` clear / close.
 
 Requires Omarchy 4.0.4 or newer (`OMARCHY_MIN_VERSION`).
 
@@ -46,7 +53,7 @@ All ship with Omarchy; nothing to install on a stock system.
 
 | Needed for | Packages |
 |---|---|
-| Popup and dictionary engine | `jq`, `sqlite`, `xz`, `curl` |
+| Popup and dictionary engine | `jq`, `sqlite`, `xz`, `util-linux`, `curl` (online sources only) |
 | Reading the word under the pointer | `grim`, `imagemagick`, `tesseract`, `tesseract-data-eng`, `wl-clipboard`, `util-linux` (optional: the Latin-script model, see Accents) |
 | Tap detection | `python3` (standard library only) and read access to your touchpad (below) |
 
@@ -84,9 +91,14 @@ o.bind("SUPER + ALT + SHIFT + D", "Look up selected text", wordtap .. "lookup-se
 
 ```sh
 ~/.config/omarchy/plugins/stewartjarod.wordtap/scripts/touchpad-access disable
+~/.config/omarchy/plugins/stewartjarod.wordtap/scripts/ocr-accents disable   # if you enabled it
 omarchy plugin remove stewartjarod.wordtap
-rm -rf ~/.config/wordtap ~/.cache/wordtap ~/.local/share/wordtap
+rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/wordtap" "${XDG_CACHE_HOME:-$HOME/.cache}/wordtap" \
+  "${XDG_DATA_HOME:-$HOME/.local/share}/wordtap" "${XDG_STATE_HOME:-$HOME/.local/state}/wordtap" \
+  "$XDG_RUNTIME_DIR/wordtap"
 ```
+
+Then delete the two Word Tap lines from `~/.config/hypr/bindings.lua` if you added the hotkeys.
 
 ## Settings
 
@@ -95,14 +107,14 @@ live in the plugin's `defaults.json`.
 
 ```json
 {
-  "sources": ["wiktionary", "wikipedia", "webster1913"],
+  "sources": ["webster1913", "wiktionary", "wikipedia"],
   "tap": { "fingers": 3, "maxMs": 250, "maxMoveMm": 2.5 }
 }
 ```
 
 | Setting | Default | What it does |
 |---|---|---|
-| `sources` | `["wiktionary", "wikipedia", "webster1913"]` | Sources shown, top to bottom. Remove one to hide it; leave only `webster1913` to stay fully offline. |
+| `sources` | `["webster1913"]` | Sources shown, top to bottom. `webster1913` is bundled and offline. Add `wiktionary` (kaikki.org, en.wiktionary.org) and/or `wikipedia` (en.wikipedia.org) to be offered online lookups; each one is sent only when you confirm it on the card. |
 | `history` | `false` | Keep your last 8 looked-up words and show them as "Recent" in the empty popup. Off by default because a lookup can be a highlighted password; only short words and phrases of letters are ever kept, never anything with digits or symbols. `scripts/history clear` forgets them. |
 | `ocrLanguages` | `["eng"]` | Tesseract languages that read the word under the pointer (at most four, run in parallel; the most confident reading wins). `"auto"` uses every installed pack. For accented Latin letters use `scripts/ocr-accents` instead; extra packs are for other scripts, e.g. `["eng", "rus"]`. |
 | `tap.enabled` | `true` | Turn the tap gesture off (hotkeys keep working). |
@@ -118,31 +130,40 @@ live in the plugin's `defaults.json`.
 | What | Where | Notes |
 |---|---|---|
 | Your settings | `~/.config/wordtap/config.json` | Optional. |
-| Lookup cache | `~/.cache/wordtap/` | Online responses (30 days Wiktionary, 7 days Wikipedia; a "not found" for a day, a timeout not at all) and the unpacked Webster's database. Mode 0700. Safe to delete. |
+| Webster's database | `~/.cache/wordtap/webster1913.sqlite` | The bundled dictionary, unpacked on first use. Nothing you look up is cached: no answers, no online responses. (Caches left by versions before 0.6 are deleted on the next lookup.) Mode 0700. Safe to delete. |
+| Hand-off and work files | `$XDG_RUNTIME_DIR/wordtap/` | The tapped text and position on their way to the card (deleted once read), the one-lookup-at-a-time lock, and each lookup's screenshot, OCR output and results, deleted when it ends (any a killed lookup left are swept on the next). Memory-backed, mode 0700, gone at logout. |
 | Recent words | `~/.local/state/wordtap/history` | Only with `"history": true`. Mode 0600 in a 0700 directory. |
-| Accents model | `~/.local/share/wordtap/tessdata/` | Only after `scripts/ocr-accents enable` (89 MB). `ocr-accents disable` removes it. |
+| Accents model | `~/.local/share/wordtap/tessdata/` | Only after `scripts/ocr-accents enable` (89 MB), with the stamp of its verified checksum. `ocr-accents disable` removes both. |
 
 ## Privacy
 
-- The word you tap or type is sent to `kaikki.org` and `en.wikipedia.org` over HTTPS to fetch its
-  entry, unless you remove those sources. When nothing is found, it also goes to `en.wiktionary.org`'s
-  search to restore lost accents. Nothing else leaves the machine: no account, no API key,
-  no analytics.
+- **Offline by default.** With the shipped settings nothing leaves the machine. With `wiktionary`
+  or `wikipedia` in `sources`, the text on the card goes over HTTPS to the hosts named on its
+  "Search online" row (kaikki.org and en.wiktionary.org for Wiktionary, en.wikipedia.org for
+  Wikipedia), and only when you press `Ctrl+Enter` or click that row. No account, no API key, no
+  analytics. Requests carry a `WordTap/<version>` User-Agent with this repository's URL.
+- Nothing you look up is written to disk (unless you turn on `history`): answers and online
+  responses are not cached.
 - Where you tapped (a screen position, not text) travels the same private way, in a second file that the
   popup deletes once read. It is used only to place the card.
 - The text you look up never appears on a command line, where other users on the machine could read it:
   it reaches the popup through a private file under `$XDG_RUNTIME_DIR/wordtap/` (deleted once read) and the
   lookup helpers through their environment or input.
-- Reading the word under the pointer takes a 500×70 px screenshot around it, runs OCR locally, and
-  deletes the image immediately.
+- Reading the word under the pointer takes a 500×70 px screenshot around it into
+  `$XDG_RUNTIME_DIR/wordtap/`, runs OCR locally, and deletes it when the lookup ends.
 - Each tap also reads your highlighted text (the primary selection, not the clipboard) to check
-  whether you tapped on it. It stays on the machine, and it is only looked up when it spells exactly
+  whether you tapped on it. It stays on the machine, and it is only used when it spells exactly
   the words on screen under the pointer (ignoring case, punctuation and accents). A stale highlight
-  from another window is ignored, so nothing from it is sent to an online dictionary.
-- The tap watcher reads touch positions from touchpads only; it never reads keyboards and keeps no
-  record of touches (debug mode, off by default, logs counts and distances, not positions). It reads
-  the touchpads only while logind confirms your login session is the active one: after a user switch,
-  or when logind cannot answer, it lets go of them until it can.
+  from another window is ignored.
+- A card opened by a tap takes no typing until you click its search box, so keystrokes meant for
+  the app underneath never land in it.
+- The tap watcher reads touch positions from touchpads only (devices udev classifies as touchpads;
+  `tap.devices` can only narrow that); it never reads keyboards and keeps no record of touches
+  (debug mode, off by default, logs counts and distances, not positions). It reads the touchpads only
+  while logind confirms your login session is the active one: after a user switch, or when logind
+  cannot answer, it lets go of them until it can. Taps are ignored while the screen is locked.
+- Each lookup is bounded: at most one at a time, and each stops, with every helper it started,
+  after 15 s (reading the screen) or 8 s (the dictionary lookup).
 
 ## Credits
 
