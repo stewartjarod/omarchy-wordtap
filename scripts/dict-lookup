@@ -65,10 +65,13 @@ readonly MAX_OUTPUT_BYTES=1000000   # a larger answer is dropped, before it reac
 # The accent retry below re-runs this script inside our group and under our deadline.
 work=""
 if [[ -z "${WORDTAP_ACCENT_RETRY:-}" ]]; then
-  own_group() { local st pg; st="$(</proc/$$/stat)"; read -r _ _ pg _ <<<"${st##*) }"; [[ "$pg" == "$$" ]]; }
-  if ! own_group; then
-    [[ -z "${WORDTAP_SETSID:-}" ]] || exit 1   # setsid could not make us a group leader
-    WORDTAP_SETSID=1 exec "$SETSID" -- /usr/bin/bash "${BASH_SOURCE[0]}" "$@"
+  # Leading our own *session*, not just a group: a group we lead may still hold others (an
+  # interactive shell makes the first command of a pipeline lead the pipeline's group), and the
+  # cleanup below signals the whole group. setsid -w forks when it must, and waits.
+  own_session() { local st sid; st="$(</proc/$$/stat)"; read -r _ _ _ sid _ <<<"${st##*) }"; [[ "$sid" == "$$" ]]; }
+  if ! own_session; then
+    [[ -z "${WORDTAP_SETSID:-}" ]] || exit 1   # setsid could not make us a session leader
+    WORDTAP_SETSID=1 exec "$SETSID" -w -- /usr/bin/bash "${BASH_SOURCE[0]}" "$@"
   fi
   stop_group() {
     trap '' TERM

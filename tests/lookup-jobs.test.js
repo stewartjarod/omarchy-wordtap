@@ -203,3 +203,13 @@ test("the screenshot and OCR files live under $XDG_RUNTIME_DIR and are gone afte
     assert.deepEqual(fs.readdirSync(path.join(box.d, "tmp")), [])
   } finally { box.done() }
 })
+
+test("lookup-at-cursor's cleanup never signals the processes it shares a pipeline with", { skip: skipOcr }, () => {
+  const box = sandbox({ grim: "shot" })
+  try {
+    const shot = path.join(__dirname, "fixtures/phrase/light-mono.png")
+    const r = spawnSync("bash", ["-c", `set -m; bash ${JSON.stringify(box.script)} 100 30 ${JSON.stringify(shot)} </dev/null | cat >/dev/null; echo "\${PIPESTATUS[*]}"`],
+      { env: box.env, encoding: "utf8", timeout: 15000 })
+    assert.equal(r.stdout.trim(), "0 0", r.stderr)
+  } finally { box.done() }
+})

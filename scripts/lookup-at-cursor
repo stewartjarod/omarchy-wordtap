@@ -25,14 +25,16 @@ DEADLINE=15          # seconds a lookup may take in all, OCR and hand-off to the
 export PATH=/usr/local/bin:/usr/bin:/bin:/usr/share/omarchy/bin
 LOCK_HELPER=/usr/share/omarchy/bin/omarchy-hyprland-session-locked
 
-# A process group of our own, so the deadline and the cleanup below reach every helper we start,
-# tesseract inside its background pipelines included. tap-watch starts us leading one; a key
-# binding may not, so then start a new session (setsid keeps our PID: we lead no group yet).
-own_group() { local s pg; s="$(</proc/$$/stat)"; read -r _ _ pg _ <<<"${s##*) }"; [[ "$pg" == "$$" ]]; }
-if ! own_group && [[ -z "${WORDTAP_SETSID:-}" ]]; then
-  WORDTAP_SETSID=1 exec setsid -- "$BASH" "${BASH_SOURCE[0]}" "$@"
+# A session of our own, so the deadline and the cleanup below reach every helper we start,
+# tesseract inside its background pipelines included, and nothing else: a group we merely lead may
+# hold others (an interactive shell makes the first command of a pipeline lead the pipeline's
+# group). tap-watch starts us in a new session; otherwise start one (setsid -w forks when it must,
+# and waits).
+own_session() { local s sid; s="$(</proc/$$/stat)"; read -r _ _ _ sid _ <<<"${s##*) }"; [[ "$sid" == "$$" ]]; }
+if ! own_session && [[ -z "${WORDTAP_SETSID:-}" ]]; then
+  WORDTAP_SETSID=1 exec setsid -w -- "$BASH" "${BASH_SOURCE[0]}" "$@"
 fi
-grouped=0; own_group && grouped=1
+grouped=0; own_session && grouped=1
 
 # A UTF-8 locale, whatever the user's, so awk compares "Hôtel" letter by letter.
 export LC_ALL=C.UTF-8

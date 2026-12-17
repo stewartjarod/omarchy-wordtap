@@ -48,7 +48,7 @@ test("caches written by older versions are deleted", () => sandbox(["webster1913
 // and the deadline stop every helper it started, not just the shell.
 test("dict-lookup runs in its own process group under a deadline", () => {
   const src = fs.readFileSync(script, "utf8")
-  assert.match(src, /exec "\$SETSID" -- \/usr\/bin\/bash "\$\{BASH_SOURCE\[0\]\}"/)
+  assert.match(src, /exec "\$SETSID" -w -- \/usr\/bin\/bash "\$\{BASH_SOURCE\[0\]\}"/)
   assert.match(src, /trap stop_group EXIT/)
   assert.match(src, /trap 'exit 143' TERM INT HUP/)
   assert.match(src, /kill -TERM -- "-\$\$"/)
@@ -64,3 +64,11 @@ test("WORDTAP_ONLY narrows the configured sources and never adds one", () => san
   assert.equal(none.found, false)
   assert.deepEqual(none.sections, [])
 }))
+
+// Run as the first command of a pipeline in an interactive shell, dict-lookup leads a process group
+// it shares with the rest of the pipeline. Its cleanup must not reach them: it runs in its own session.
+test("dict-lookup's cleanup never signals the processes it shares a pipeline with", () => {
+  const r = spawnSync("bash", ["-c", `set -m; WORDTAP_QUERY=dictionary bash ${JSON.stringify(script)} | cat >/dev/null; echo "\${PIPESTATUS[*]}"`],
+    { encoding: "utf8", env: { ...process.env, XDG_CACHE_HOME: fs.mkdtempSync(path.join(os.tmpdir(), "wordtap-pipe-")) } })
+  assert.equal(r.stdout.trim(), "0 0", r.stderr)
+})
