@@ -58,6 +58,10 @@ Then \`${0##*/} status\` should list every touchpad as readable.
 MSG
     ;;
   disable)
+    if [[ ! -e "$rule_file" ]]; then echo "No Word Tap rule installed ($rule_file)."; exit 0; fi
+    if ! grep -qxF -- "$rule" "$rule_file"; then
+      echo "$rule_file does not hold the Word Tap rule; leave it alone." >&2; exit 3
+    fi
     cat <<MSG
 To remove the rule, run:
 

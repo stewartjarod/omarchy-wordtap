@@ -38,8 +38,10 @@ test("enable prints the fixed rule and commands; README carries the same rule", 
   assert.ok(readme.includes(`sudo rm ${RULE_FILE}`))
 })
 
-test("disable prints the removal commands and changes nothing", () => {
+test("disable prints the removal commands only for the Word Tap rule, and changes nothing", () => {
   const r = spawnSync("bash", [file, "disable"], { encoding: "utf8" })
-  assert.equal(r.status, 0)
-  assert.ok(r.stdout.includes(`sudo rm ${RULE_FILE}`))
+  if (!fs.existsSync(RULE_FILE)) { assert.equal(r.status, 0); assert.match(r.stdout, /No Word Tap rule/); return }
+  const ours = fs.readFileSync(RULE_FILE, "utf8").split("\n").includes(RULE)
+  assert.equal(r.status, ours ? 0 : 3)
+  assert.equal(r.stdout.includes(`sudo rm ${RULE_FILE}`), ours)
 })

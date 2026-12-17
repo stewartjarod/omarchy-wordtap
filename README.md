@@ -61,8 +61,15 @@ All ship with Omarchy; nothing to install on a stock system.
 
 Tap-to-click off means the compositor never reports a three-finger tap, so Word Tap reads the
 touchpad itself. Grant your login session read access to **touchpads only** (keyboards and other
-input devices are untouched) with one udev rule. Word Tap runs nothing as root; you run these two
-commands yourself:
+input devices are untouched) with one udev rule. Word Tap runs nothing as root; you run these
+commands yourself. First check the file isn't there already (this should say "No such file"; if it
+exists, it isn't Word Tap's, so stop and leave it alone):
+
+```sh
+ls /etc/udev/rules.d/70-wordtap-touchpad-uaccess.rules
+```
+
+Then add the rule and apply it:
 
 ```sh
 echo 'SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHPAD}=="1", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/70-wordtap-touchpad-uaccess.rules
@@ -70,8 +77,7 @@ sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=input --
 ```
 
 The rule tags devices udev classifies as touchpads with `uaccess`, which gives the user at the
-active seat read access to them. If that file already exists with something else in it, it is not
-Word Tap's; leave it alone. `scripts/touchpad-access status` shows what is readable and whether the
+active seat read access to them. `scripts/touchpad-access status` shows what is readable and whether the
 rule is installed (`touchpad-access enable` / `disable` print these commands). Without it,
 everything else works and the popup tells you taps are not available yet.
 
@@ -94,6 +100,7 @@ o.bind("SUPER + ALT + SHIFT + D", "Look up selected text", wordtap .. "lookup-se
 ## Remove
 
 ```sh
+~/.config/omarchy/plugins/stewartjarod.wordtap/scripts/touchpad-access disable   # checks the rule is ours
 sudo rm /etc/udev/rules.d/70-wordtap-touchpad-uaccess.rules   # the touchpad rule, if you added it
 sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=input --action=change
 ~/.config/omarchy/plugins/stewartjarod.wordtap/scripts/ocr-accents disable   # if you enabled it

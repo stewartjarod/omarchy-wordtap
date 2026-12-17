@@ -13,10 +13,13 @@ test("a tap-opened card takes no typing until the search box is clicked", () => 
   assert.match(qml, /property bool typingArmed: true/)
   assert.match(qml, /if \(p\.reading === true\) root\.typingArmed = false\s*\n\s*else if \(!root\.opened\) root\.typingArmed = true/)
   assert.match(qml, /readOnly: !root\.typingArmed/)
-  assert.match(qml, /onPressed: root\.typingArmed = true/)
+  assert.match(qml, /onPressed: \{ root\.typingArmed = true \}/)
   // The shortcuts that send online or overwrite the clipboard wait for that click too.
   assert.match(qml, /Key_Enter\)\) \{ if \(root\.typingArmed\) root\.searchOnline\(\)/)
   assert.match(qml, /Key_C\) \{ if \(root\.typingArmed\) root\.copyDefinition\(\)/)
+  // A stray Ctrl+C copies nothing: no selection, and copy/cut are swallowed until the click.
+  assert.match(qml, /if \(root\.typingArmed\) searchField\.selectAll\(\)/)
+  assert.match(qml, /if \(!root\.typingArmed && \(e\.matches\(StandardKey\.Copy\) \|\| e\.matches\(StandardKey\.Cut\)\)\)/)
   // Nothing else arms typing.
   assert.equal((qml.match(/typingArmed = true/g) || []).length, 2)
 })
