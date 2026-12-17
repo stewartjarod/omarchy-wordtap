@@ -3,7 +3,7 @@
 Tap any word on screen with three fingers and get a macOS-style lookup popup with its definition,
 from the bundled Webster's 1913, offline. Turn on Wiktionary (word parts, etymology, other
 languages) and Wikipedia (names, places, companies) if you want them; each online lookup waits for
-you to confirm it. Themed to your Omarchy theme.
+you to confirm it, unless you turn that off. Themed to your Omarchy theme.
 
 ![Word Tap showing "philosophy"](preview.png)
 
@@ -12,11 +12,12 @@ you to confirm it. Themed to your Omarchy theme.
   swipes and three-finger clicks are ignored. Taps do nothing while the screen is locked.
 - **Offline by default.** The bundled Webster's 1913 answers every lookup on the machine, with
   "did you mean" suggestions. Nothing is sent anywhere unless you turn on an online source (below)
-  and then confirm each lookup.
+  and then confirm each lookup (or turn confirmation off with `confirmOnline`).
 - **Online sources, opt-in and confirmed.** Add `wiktionary` and/or `wikipedia` to `sources`
   (see Settings). The card then shows a "Search online for “…”" row naming the exact text and every
   host it would go to; press `Ctrl+Enter` or click it to send that text. A tap, a hotkey or typing
-  never sends anything by itself, unless you set `confirmOnline` to `false`.
+  never sends anything by itself, unless you set `confirmOnline` to `false`: then a tap, the
+  hotkey or `Enter` sends at once (typing alone still never does).
   - **Wiktionary** (via [Kaikki.org](https://kaikki.org)'s machine-readable extracts): word parts
     (`un- + believable`), pronunciation (IPA), etymology, inflections followed to their lemma
     (`berries` also shows `berry`), proper nouns first for capitalised words (`Paris` the city
@@ -42,7 +43,7 @@ you to confirm it. Themed to your Omarchy theme.
 - Type into the search box to look up anything else. A card opened by a tap takes typing only after
   you click its search box, so keys still on their way to the app underneath are dropped, never
   shown or looked up. Keyboard: `Enter` look up, `Ctrl+Enter` search online (when offered),
-  `Tab` / `Shift+Tab` next / previous source (`Alt+1`…`Alt+9` jump to one), `Ctrl+E` to the Etymology tab and back (when there is one),
+  `Tab` / `Shift+Tab` next / previous source (`Alt+1`…`Alt+9` jump to one), `Ctrl+E` to the Etymology tab and back to the first source (when there is one),
   `Ctrl+M` all definitions (shown only when some are folded away), `Ctrl+Shift+C` copy, `↑↓ PgUp PgDn` scroll, `Esc` clear / close.
 
 Requires Omarchy 4.0.4 or newer (`OMARCHY_MIN_VERSION`).
@@ -126,8 +127,8 @@ live in the plugin's `defaults.json`.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `sources` | `["webster1913"]` | Sources shown, top to bottom. `webster1913` is bundled and offline. Add `wiktionary` (kaikki.org, en.wiktionary.org) and/or `wikipedia` (en.wikipedia.org) to be offered online lookups; each one is sent only when you confirm it on the card. |
-| `confirmOnline` | `true` | With an online source in `sources`, each lookup waits for `Ctrl+Enter` or a click on the "Search online" row. Set `false` to send every lookup, taps and selections included, to your online sources at once without asking. |
+| `sources` | `["webster1913"]` | Sources shown, top to bottom. `webster1913` is bundled and offline. Add `wiktionary` (kaikki.org, en.wiktionary.org) and/or `wikipedia` (en.wikipedia.org) to be offered online lookups; each one is sent only when you confirm it on the card, unless `confirmOnline` is `false`. |
+| `confirmOnline` | `true` | With an online source in `sources`, each lookup waits for `Ctrl+Enter` or a click on the "Search online" row. Set `false` to send every tap, hotkey and `Enter` lookup to your online sources at once, without showing it first: tapped or highlighted text (which could be a password) then leaves the machine as soon as it is read. Lookups typing runs on each pause stay offline either way. |
 | `history` | `false` | Keep your last 8 looked-up words and show them as "Recent" in the empty popup. Off by default because a lookup can be a highlighted password; only short words and phrases of letters are ever kept, never anything with digits or symbols. `scripts/history clear` forgets them. |
 | `ocrLanguages` | `["eng"]` | Tesseract languages that read the word under the pointer (at most four, run in parallel; the most confident reading wins). `"auto"` uses every installed pack. For accented Latin letters use `scripts/ocr-accents` instead; extra packs are for other scripts, e.g. `["eng", "rus"]`. |
 | `tap.enabled` | `true` | Turn the tap gesture off (hotkeys keep working). |
@@ -143,8 +144,8 @@ live in the plugin's `defaults.json`.
 | What | Where | Notes |
 |---|---|---|
 | Your settings | `~/.config/wordtap/config.json` | Optional. |
-| Webster's database | `~/.cache/wordtap/webster1913.sqlite` | The bundled dictionary, unpacked on first use. Nothing you look up is cached: no answers, no online responses. (Caches left by versions before 0.6 are deleted on the next lookup.) Mode 0600 in a 0700 directory. Safe to delete. |
-| Hand-off and work files | `$XDG_RUNTIME_DIR/wordtap/` | The tapped text and position on their way to the card (deleted once read), the one-lookup-at-a-time lock, and each lookup's screenshot, OCR output and results, deleted when it ends (any a killed lookup left are swept on the next). Memory-backed, mode 0700, gone at logout. |
+| Webster's database | `~/.cache/wordtap/webster1913.sqlite` | The bundled dictionary, unpacked on first use. Nothing you look up is kept here: no answers, no online responses. (Caches left by versions before 0.6 are deleted on the next lookup.) Mode 0600 in a 0700 directory. Safe to delete. |
+| Hand-off and work files | `$XDG_RUNTIME_DIR/wordtap/` | The tapped text and position on their way to the card (deleted once read), the one-lookup-at-a-time lock, and each lookup's screenshot, OCR output, results and online responses, deleted when it ends (any a killed lookup left are swept by a later lookup after 10 minutes). Memory-backed, mode 0700, gone at logout. |
 | Recent words | `~/.local/state/wordtap/history` | Only with `"history": true`. Mode 0600 in a 0700 directory. |
 | Accents model | `~/.local/share/wordtap/tessdata/` | Only after `scripts/ocr-accents enable` (89 MB), with `Latin.verified`, a stamp written once its SHA-256 matched; taps use the model only while the file still matches that stamp. `ocr-accents status` re-checks the SHA-256; `ocr-accents disable` removes both. |
 
@@ -153,14 +154,15 @@ live in the plugin's `defaults.json`.
 - **Offline by default.** With the shipped settings nothing leaves the machine. With `wiktionary`
   or `wikipedia` in `sources`, the text on the card goes over HTTPS to the hosts named on its
   "Search online" row (kaikki.org and en.wiktionary.org for Wiktionary, en.wikipedia.org for
-  Wikipedia), and only when you press `Ctrl+Enter` or click that row, or at once for every lookup if
-  you set `confirmOnline` to `false` (on a card a tap opened,
+  Wikipedia), and only when you press `Ctrl+Enter` or click that row, or, if you set
+  `confirmOnline` to `false`, at once for every tap, hotkey or `Enter` lookup (on a card a tap opened,
   `Ctrl+Enter` works only once you click its search box). To find an entry, forms of that text go too: its base
   word (`running` → `run`), its lowercase and Title Case forms, the lemma Wiktionary names for an
   inflection, and, when nothing is found, the same letters with accents from Wiktionary's search. No account, no API key, no
   analytics. Requests carry a `WordTap/<version>` User-Agent with this repository's URL.
 - Nothing you look up is written to disk (unless you turn on `history`): answers and online
-  responses are not cached.
+  responses are not cached. While a lookup runs they sit in its private, memory-backed directory
+  under `$XDG_RUNTIME_DIR/wordtap/`, removed when it ends.
 - Where you tapped (a screen position, not text) travels the same private way, in a second file that the
   popup deletes once read. It is used only to place the card.
 - The text you look up never appears on a command line, where other users on the machine could read it:
@@ -169,9 +171,10 @@ live in the plugin's `defaults.json`.
 - Reading the word under the pointer takes a 500×70 px screenshot around it into
   `$XDG_RUNTIME_DIR/wordtap/`, runs OCR locally, and deletes it when the lookup ends.
 - Each tap also reads your highlighted text (the primary selection, not the clipboard) to check
-  whether you tapped on it. It stays on the machine, and it is only used when it spells exactly
+  whether you tapped on it. It is only used when it spells exactly
   the words on screen under the pointer (ignoring case, punctuation and accents). A stale highlight
-  from another window is ignored.
+  from another window is ignored. Like the tapped word, it is then looked up offline, or sent to
+  your online sources only as described above.
 - A card opened by a tap takes no typing until you click its search box, so keystrokes meant for
   the app underneath never land in it.
 - The tap watcher reads touch positions from touchpads only (devices udev classifies as touchpads;
@@ -179,7 +182,8 @@ live in the plugin's `defaults.json`.
   (debug mode, off by default, logs counts and distances, not positions). It reads the touchpads only
   while logind confirms your login session is the active one: after a user switch, or when logind
   cannot answer, it lets go of them until it can. Taps are ignored while the screen is locked.
-- Each lookup is bounded: at most one at a time, and each stops, with every helper it started,
+- Each lookup is bounded: at most one at a time (plus, while one goes online, an offline one that
+  shows Webster's meanwhile), and each stops, with every helper it started,
   after 15 s (reading the screen) or 8 s (the dictionary lookup).
 
 ## Credits

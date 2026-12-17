@@ -5,7 +5,7 @@
   "version": "0.5.4",
   "author": "stewartjarod",
   "license": "MIT",
-  "description": "Three-finger tap any word for a macOS-style popup with its definition from the bundled Webster's 1913, offline. Optional Wiktionary and Wikipedia, sent only when you confirm. Themed to Omarchy.",
+  "description": "Three-finger tap any word for a macOS-style popup with its definition from the bundled Webster's 1913, offline. Optional Wiktionary and Wikipedia, sent when you confirm (or always, if you choose). Themed to Omarchy.",
   "kinds": [
     "overlay",
     "service"

@@ -27,7 +27,8 @@
 # Offline unless asked: the online sources (Wiktionary via kaikki.org, its search on
 # en.wiktionary.org, Wikipedia) are consulted only when WORDTAP_ONLINE=1 is in the environment.
 # The popup sets it only when the user confirms, on a card that shows the exact text and every host
-# it would go to. For a tap, a hotkey or typing it passes WORDTAP_ONLINE=auto, which this script
+# it would go to. For a tap, the hotkey or Enter it passes WORDTAP_ONLINE=auto (the lookups typing
+# runs on each pause pass nothing, so stay offline), which this script
 # turns into 1 only while the user's config says "confirmOnline": false (their standing choice to
 # skip the confirmation), read fresh on every lookup. Otherwise nothing here touches the network
 # (fetch refuses too).
@@ -37,11 +38,14 @@
 # arguments: any local user can read a process's command line in /proc/<pid>/cmdline, while its
 # environment is readable by the same user only. tests/argv.test.js guards this. Nothing derived
 # from it is written to disk either: answers and online responses are not cached (only the
-# unpacked Webster's database lives in ~/.cache/wordtap), and the parallel providers' outputs go to
-# a private directory under $XDG_RUNTIME_DIR, removed on exit.
+# unpacked Webster's database lives in ~/.cache/wordtap). While a lookup runs, its providers'
+# outputs and the online responses it fetched sit in its own 0700 directory under
+# $XDG_RUNTIME_DIR (tmpfs), removed when it ends; one a killed lookup left is swept by a later
+# lookup after 10 minutes.
 #
 # One lookup takes at most DEADLINE seconds, every helper it started included: it leads its own
-# process group, and the deadline, a SIGTERM (the popup's watchdog) and any exit stop the group.
+# session, and the deadline, a SIGTERM to it (the popup's watchdog) and any exit stop every process
+# in it.
 set -euo pipefail
 
 # Run under a fixed, trusted PATH and resolve every helper to an absolute path, so a
@@ -245,8 +249,8 @@ suggest_sqlite() {
 }
 
 # Fetch an https URL (no redirects, size- and time-capped) and print the body; return 1 on anything
-# but a 200. Nothing is cached: the response would record what was looked up. Never runs without
-# WORDTAP_ONLINE=1 (see the top).
+# but a 200. Nothing is cached across lookups: the response would record what was looked up. Never
+# runs without WORDTAP_ONLINE=1 (see the top).
 user_agent="WordTap/$("$JQ" -r '.version // "0"' "$plugin_dir/manifest.json" 2>/dev/null) (+https://github.com/stewartjarod/omarchy-wordtap)"
 fetch() {  # <url>
   [[ "${WORDTAP_ONLINE:-}" == 1 ]] || return 1   # never online unless the user asked (see the top)
@@ -266,7 +270,9 @@ fetch() {  # <url>
 fetch_once() {  # <url>
   local f; f="$work/f.$(printf '%s' "$1" | "$SHA256SUM")"; f="${f%% *}"
   if [[ ! -e "$f" ]]; then
-    fetch "$1" >"$f.$BASHPID" && "$MV" -f -- "$f.$BASHPID" "$f" || "$RM" -f -- "$f.$BASHPID"
+    # A miss is kept too, as an empty file, so this lookup never asks for that URL again.
+    fetch "$1" >"$f.$BASHPID" || : >"$f.$BASHPID"
+    "$MV" -f -- "$f.$BASHPID" "$f"
   fi
   [[ -s "$f" ]] && "$CAT" -- "$f"
 }
@@ -402,9 +408,8 @@ for f in "$defaults" "$user_config"; do
 done
 mapfile -t providers < <("$JQ" -r '.[]' <<<"$order_json" 2>/dev/null || printf 'webster1913\n')
 
-# WORDTAP_ONLY="id id": keep only these of the configured sources. The popup asks for the offline
-# Webster's alone first, so a definition appears while the online sources are still answering. It can
-# only narrow the user's list, never add a source they removed.
+# WORDTAP_ONLY="id id": keep only these of the configured sources (for use by hand; the popup always
+# unsets it). It can only narrow the user's list, never add a source they removed.
 if [[ -n "${WORDTAP_ONLY:-}" ]]; then
   declare -a kept=()
   for pid in "${providers[@]}"; do
