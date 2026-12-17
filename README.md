@@ -110,7 +110,7 @@ live in the plugin's `defaults.json`.
 | `tap.maxMs` | `250` | Longest touch, first finger down to lift, that still counts as a tap. |
 | `tap.maxMoveMm` | `2.5` | How far any finger may travel. Larger is more forgiving, but swipes may trigger it. |
 | `tap.cooldownMs` | `400` | Minimum gap between two lookups. |
-| `tap.devices` | `[]` | Name substrings to watch (e.g. `["Magic Trackpad"]`); empty watches every touchpad. |
+| `tap.devices` | `[]` | Name substrings that narrow which touchpads are watched (e.g. `["Magic Trackpad"]`); empty watches every touchpad. Only devices udev classifies as touchpads are ever opened. |
 | `tap.debug` | `false` | Log every touch (fingers, duration, travel) to the shell's log, for tuning: `journalctl --user -f \| grep wordtap`. |
 
 ## Where things are stored

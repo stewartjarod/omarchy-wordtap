@@ -167,9 +167,12 @@ def is_touchpad(event):
 
 
 def find_pads(names):
+    """The touchpads to watch: every device udev classifies as a touchpad, narrowed to those
+    whose name contains one of `names` when the config lists any. A name filter can only
+    narrow the set, never add a device that is not a touchpad (a keyboard, say)."""
     found = []
     for ev in sorted(os.listdir("/dev/input")):
-        if not ev.startswith("event"):
+        if not ev.startswith("event") or not is_touchpad(ev):
             continue
         if names:
             try:
@@ -179,8 +182,6 @@ def find_pads(names):
                 continue
             if not any(n.lower() in name for n in names):
                 continue
-        elif not is_touchpad(ev):
-            continue
         found.append(f"/dev/input/{ev}")
     return found
 
