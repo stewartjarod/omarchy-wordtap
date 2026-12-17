@@ -56,7 +56,7 @@ JQ="$(pin jq)"; SQLITE3="$(pin sqlite3)"; XZ="$(pin xz)"
 HEAD="$(pin head)"; WC="$(pin wc)"; MV="$(pin mv)"; RM="$(pin rm)"; MKDIR="$(pin mkdir)"
 CHMOD="$(pin chmod)"; MKTEMP="$(pin mktemp)"; DIRNAME="$(pin dirname)"; BASENAME="$(pin basename)"
 SED="$(pin sed)"; AWK="$(pin awk)"; TR="$(pin tr)"
-CURL="$(pin curl)"; SHA256SUM="$(pin sha256sum)"; FIND="$(pin find)"; ICONV="$(pin iconv)"
+CAT="$(pin cat)"; CURL="$(pin curl)"; SHA256SUM="$(pin sha256sum)"; FIND="$(pin find)"; ICONV="$(pin iconv)"
 SETSID="$(pin setsid)"; SLEEP="$(pin sleep)"
 
 readonly DEADLINE=8                 # seconds; the popup's watchdog gives up at 10
@@ -258,6 +258,24 @@ fetch() {  # <url>
   printf '%s' "$out"
 }
 
+# fetch, kept for the rest of this lookup only, in its private work directory (removed on exit), so
+# one lookup asks for a URL once however many of its steps need it. Prints the body; fails like fetch.
+fetch_once() {  # <url>
+  local f; f="$work/f.$(printf '%s' "$1" | "$SHA256SUM")"; f="${f%% *}"
+  if [[ ! -e "$f" ]]; then
+    fetch "$1" >"$f.$BASHPID" && "$MV" -f -- "$f.$BASHPID" "$f" || "$RM" -f -- "$f.$BASHPID"
+  fi
+  [[ -s "$f" ]] && "$CAT" -- "$f"
+}
+# Start every fetch_once in parallel and wait for them all: each costs a round trip, so in
+# parallel a lookup that tries several spellings takes about as long as one.
+prefetch() {  # <url>...
+  local u; local -a p=()
+  for u in "$@"; do [[ -n "$u" ]] && { fetch_once "$u" >/dev/null & p+=($!); }; done
+  (( ${#p[@]} )) && { wait "${p[@]}" || true; }   # a miss fails its fetch, not the lookup (set -e)
+  return 0
+}
+
 # Query Kaikki.org's machine-readable Wiktionary (every language; scripts/kaikki.jq
 # prefers English) for definitions, morpheme breakdown and etymology. Tries at most
 # <max_tries> candidates so a miss stays inside the popup's lookup watchdog. Prints a
@@ -268,9 +286,12 @@ kaikki_url() {  # <base> <word>
 query_kaikki() {
   local base="$1" max_tries="$2"; shift 2
   local c raw out lemma lraw lout tries=0
+  local -a urls=()
+  for c in "${@:1:max_tries}"; do urls+=("$(kaikki_url "$base" "$c")"); done
+  prefetch "${urls[@]}"
   for c in "$@"; do
     (( tries++ < max_tries )) || break
-    raw="$(fetch "$(kaikki_url "$base" "$c")")" || continue
+    raw="$(fetch_once "$(kaikki_url "$base" "$c")")" || continue
     out="$(WORDTAP_WORD="$c" WORDTAP_ENGLISH_ONLY="${KAIKKI_EN_ONLY:-}" "$JQ" -cs -f "$plugin_dir/scripts/kaikki.jq" <<<"$raw" 2>/dev/null || true)"
     # An inflection ("berries" = "plural of berry") carries no etymology of its
     # own, so append the lemma's entries when every sense is a form-of.
@@ -278,7 +299,7 @@ query_kaikki() {
       | [.[].senses[]?] as $s
       | if ($s|length) > 0 and all($s[]; .form_of) then $s[0].form_of[0].word // "" else "" end' <<<"$raw" 2>/dev/null || true)"
     if [[ -n "$lemma" && "$lemma" != "$c" && -n "$out" ]] \
-      && lraw="$(fetch "$(kaikki_url "$base" "$lemma")")"; then
+      && lraw="$(fetch_once "$(kaikki_url "$base" "$lemma")")"; then
       lout="$(WORDTAP_WORD="$lemma" WORDTAP_ENGLISH_ONLY="${KAIKKI_EN_ONLY:-}" "$JQ" -cs -f "$plugin_dir/scripts/kaikki.jq" <<<"$lraw" 2>/dev/null || true)"
       [[ -n "$lout" ]] && out="$(printf '%s\n%s' "$out" "$lout" | "$JQ" -cs 'add' 2>/dev/null || printf '%s' "$out")"
     fi
@@ -293,10 +314,12 @@ query_kaikki() {
 # dictionary lacks. Disambiguation pages are skipped. Prints a JSON array.
 query_wikipedia() {
   local base="$1"; shift
-  local t raw out
+  local t raw out; local -a urls=()
+  for t in "$@"; do [[ -n "$t" ]] && urls+=("$base/$(WT_S="$t" "$JQ" -jn '$ENV.WT_S|gsub(" ";"_")|@uri')"); done
+  prefetch "${urls[@]}"
   for t in "$@"; do
     [[ -n "$t" ]] || continue
-    raw="$(fetch "$base/$(WT_S="$t" "$JQ" -jn '$ENV.WT_S|gsub(" ";"_")|@uri')")" || continue
+    raw="$(fetch_once "$base/$(WT_S="$t" "$JQ" -jn '$ENV.WT_S|gsub(" ";"_")|@uri')")" || continue
     out="$("$JQ" -c 'select(.type == "standard" and (.extract // "") != "")
       | [{headword: ((.title + (if .description then " · " + .description else "" end))[:200]), text: .extract[:3000]}]' \
       <<<"$raw" 2>/dev/null || true)"
@@ -334,9 +357,13 @@ query_online() {
       # lowercase candidates, and show both. The cased try takes English entries
       # only, or a sentence-initial "Hotel" would show the German noun; another
       # language's comes in when nothing English matched ("Léonard", a French name).
-      local cased='[]' lower
-      [[ "$cased_phrase" != "$norm" ]] && cased="$(KAIKKI_EN_ONLY=1 query_kaikki "$base" 2 "$cased_phrase" "$cased_first")"
+      local cased='[]' lower cpid=""
+      # Both spellings at once; the retry below reads the same responses again.
+      if [[ "$cased_phrase" != "$norm" ]]; then
+        KAIKKI_EN_ONLY=1 query_kaikki "$base" 2 "$cased_phrase" "$cased_first" >"$work/kaikki.cased" & cpid=$!
+      fi
       lower="$(query_kaikki "$base" 3 "${cands[@]}")"
+      if [[ -n "$cpid" ]]; then wait "$cpid" || true; cased="$("$CAT" -- "$work/kaikki.cased")"; [[ -n "$cased" ]] || cased='[]'; fi
       if [[ "$cased" == "[]" && "$lower" == "[]" && "$cased_phrase" != "$norm" ]]; then
         cased="$(query_kaikki "$base" 2 "$cased_phrase" "$cased_first")"
       fi

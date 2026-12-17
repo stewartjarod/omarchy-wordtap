@@ -33,8 +33,8 @@ you to confirm it. Themed to your Omarchy theme.
   `New York City`, `carpe diem`. A highlight somewhere else is ignored; the tap still looks up its
   own word.
 - **Reads like a dictionary.** The word with its parts, then each part of speech with numbered
-  senses. The first three senses show; the rest are one click away. Etymology stays folded until
-  you ask. Each source is a tab. A tap opens the card beside the pointer, on the monitor you tapped,
+  senses. The first three senses show; the rest are one click away. Each source is a tab, and
+  the word's etymology, from every source that has one, is its own tab. A tap opens the card beside the pointer, on the monitor you tapped,
   below it or above when it would not fit; a hotkey lookup centres it. Motion is short and follows
   the shell's reduced-motion setting.
 - **Copy** the open tab as plain text with the Copy button or `Ctrl+Shift+C`.
@@ -42,7 +42,7 @@ you to confirm it. Themed to your Omarchy theme.
 - Type into the search box to look up anything else. A card opened by a tap takes typing only after
   you click its search box, so keys still on their way to the app underneath are dropped, never
   shown or looked up. Keyboard: `Enter` look up, `Ctrl+Enter` search online (when offered),
-  `Tab` / `Shift+Tab` next / previous source (`Alt+1`…`Alt+9` jump to one), `Ctrl+E` etymology (when there is one),
+  `Tab` / `Shift+Tab` next / previous source (`Alt+1`…`Alt+9` jump to one), `Ctrl+E` to the Etymology tab and back (when there is one),
   `Ctrl+M` all definitions (shown only when some are folded away), `Ctrl+Shift+C` copy, `↑↓ PgUp PgDn` scroll, `Esc` clear / close.
 
 Requires Omarchy 4.0.4 or newer (`OMARCHY_MIN_VERSION`).

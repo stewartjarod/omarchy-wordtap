@@ -38,7 +38,6 @@ Item {
   property var result: emptyResult()
   property int resultSerial: 0          // bumps when a result arrives: the content re-settles
   property int tabIndex: 0              // which source's tab is showing
-  property bool showEtymology: false
   property bool showAllSenses: false
   property bool closing: false
   property bool reading: false          // the card is up while OCR reads the word under the pointer
@@ -80,7 +79,13 @@ Item {
   readonly property int hiddenSenses: root._posBlocks.reduce(function (n, b) {
     return n + Math.max(0, (b.senses || []).length - root.senseFold) }, 0)
   readonly property bool hasNotes: root._posBlocks.some(function (b) { return (b.senses || []).some(function (x) { return !!x.note }) })
-  readonly property bool hasEtymology: !!root.tab && root.tab.blocks.some(function (b) { return b.kind === "etymology" })
+  readonly property int etymologyTab: root.view.tabs.findIndex(function (t) { return t.id === "etymology" })
+  // Ctrl+E: to the Etymology tab, and from it back to the first source.
+  function toggleEtymology() {
+    if (root.etymologyTab < 0) return
+    root.userTab = true
+    root.tabIndex = root.tabIndex === root.etymologyTab ? 0 : root.etymologyTab
+  }
 
   // Motion time, zero under the shell's reduced-motion setting. That helper arrived after the
   // minimum Omarchy version (4.0.4); without it, animations just run at full length. Looked up by
@@ -173,7 +178,6 @@ Item {
     root.reading = false
     root.userTab = false
     root.query = q
-    root.showEtymology = false
     root.showAllSenses = false
     root.tabIndex = 0
     if (cardLoader.item) cardLoader.item.setText(q)
@@ -247,9 +251,13 @@ Item {
   property bool _pendingOnline: false
 
   // Look q up. online: also ask the configured online sources; only searchOnline passes it.
+  // Set from each answer: true when the user turned confirmation off ("confirmOnline": false), so
+  // a lookup asks the online sources straight away instead of after the offline answer.
+  property bool autoOnline: false
+
   function runLookup(q, online) {
     root._pending = q
-    root._pendingOnline = online === true
+    root._pendingOnline = online === true || root.autoOnline
     root.loading = true
     if (lookupProc.running) root._relaunch = true
     else _launch()
@@ -270,17 +278,39 @@ Item {
     if (root.onlineOffer) runLookup(root.query, true)
   }
 
+  // The lookup's whole environment: the text, and whether it may go online. Only this decides:
+  // control variables the shell itself may have inherited are unset (null).
+  function _env(online) {
+    var env = ({ WORDTAP_QUERY: root._pending, WORDTAP_ONLY: null, WORDTAP_ACCENT_RETRY: null, WORDTAP_SETSID: null })
+    env.WORDTAP_ONLINE = online ? "1" : null
+    return env
+  }
+
   function _launch() {
     if (root._pending.trim().length === 0) { root.loading = false; return }
     // Absolute interpreter path: never resolve `bash` through an inherited PATH. The query goes in the
     // environment, which only this user can read; any local user can read a command line.
-    // Only this call decides: control variables the shell itself may have inherited are unset (null).
-    var env = ({ WORDTAP_QUERY: root._pending, WORDTAP_ONLY: null, WORDTAP_ACCENT_RETRY: null, WORDTAP_SETSID: null })
-    env.WORDTAP_ONLINE = root._pendingOnline ? "1" : null
-    lookupProc.environment = env
+    lookupProc.environment = _env(root._pendingOnline)
     lookupProc.command = ["/usr/bin/bash", root.scriptPath]
     watchdog.restart()
     lookupProc.running = true
+    // Going online takes a second; the offline answer takes a fraction of one. Show it meanwhile.
+    if (root._pendingOnline && !previewProc.running) {
+      previewProc.environment = _env(false)
+      previewProc.command = lookupProc.command
+      previewProc.running = true
+    }
+  }
+
+  // The offline answer, shown only while the full one for the same text is still on its way.
+  function _onPreview(txt) {
+    if (!lookupProc.running || !txt || txt.length > root.maxOutputChars) return
+    var r
+    try { r = JSON.parse(txt) } catch (e) { return }
+    if (!r.found || r.query !== root._pending || root.result.query === r.query) return
+    root.result = r
+    root.tabIndex = 0
+    root.resultSerial += 1
   }
 
   // The answer. If the user chose a source, stay on it (by id, since more tabs may have appeared
@@ -293,6 +323,7 @@ Item {
     const tabs = Model.buildView(r).tabs
     for (let i = 0; keep && i < tabs.length; i++) if (tabs[i].id === keep) root.tabIndex = i
     root.resultSerial += 1
+    if (r.confirmOnline !== undefined) root.autoOnline = r.confirmOnline === false && (r.online || []).length > 0
     if (r.found) rememberWord(r.word || r.query || "")
     if (root._pending && root._pending !== (r.query || "")) root._relaunch = true
     else {
@@ -319,6 +350,14 @@ Item {
     }
     onRunningChanged: {
       if (!running && root._relaunch) { root._relaunch = false; root._launch() }
+    }
+  }
+
+  Process {
+    id: previewProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root._onPreview(text)
     }
   }
 
@@ -573,7 +612,7 @@ Item {
               // On a tap-opened card, keys may still be meant for the app underneath (Ctrl+Enter sends a
               // chat message): the shortcuts that send or copy wait for a click, like typing.
               else if (ctrl && (e.key === Qt.Key_Return || e.key === Qt.Key_Enter)) { if (root.typingArmed) root.searchOnline(); e.accepted = true }
-              else if (ctrl && e.key === Qt.Key_E) { root.showEtymology = !root.showEtymology; e.accepted = true }
+              else if (ctrl && e.key === Qt.Key_E) { root.toggleEtymology(); e.accepted = true }
               else if (ctrl && e.key === Qt.Key_M) { root.showAllSenses = !root.showAllSenses; e.accepted = true }
               else if (ctrl && (e.modifiers & Qt.ShiftModifier) && e.key === Qt.Key_C) { if (root.typingArmed) root.copyDefinition(); e.accepted = true }
             }
@@ -807,51 +846,37 @@ Item {
               }
             }
 
-            // --- etymology, folded away ------------------------------------
+            // --- etymology: the Etymology tab, one paragraph per origin, with its source ----------
             Column {
               id: etyCol
               width: parent.width
-              spacing: Style.spacing.md
+              spacing: Style.spacing.xl
               readonly property var items: root.tab ? root.tab.blocks.filter(function (b) { return b.kind === "etymology" }) : []
               visible: items.length > 0
-
-              Pill {
-                link: true
-                label: (root.showEtymology ? "Hide" : "Show") + " etymology"
-                onClicked: root.showEtymology = !root.showEtymology
-              }
-              Column {
-                width: parent.width
-                spacing: Style.spacing.md
-                visible: root.showEtymology
-                Repeater {
-                  model: etyCol.items
-                  Column {
-                    required property var modelData
-                    width: body.width
-                    spacing: Style.spacing.xs
-                    Text {
-                      textFormat: Text.PlainText
-                      visible: etyCol.items.length > 1
-                      text: modelData.label
-                      color: root.foreground
-                      opacity: 0.6
-                      font.family: root.fontFamily
-                      font.pixelSize: Style.font.bodySmall
-                      font.bold: true
-                    }
-                    Text {
-                      textFormat: Text.PlainText
-                      width: parent.width
-                      wrapMode: Text.Wrap
-                      text: modelData.text
-                      color: root.foreground
-                      opacity: 0.75
-                      font.family: root.fontFamily
-                      font.pixelSize: Style.font.body
-                      font.italic: true
-                      lineHeight: 1.2
-                    }
+              Repeater {
+                model: etyCol.items
+                Column {
+                  required property var modelData
+                  width: body.width
+                  spacing: Style.spacing.sm
+                  Text {
+                    textFormat: Text.PlainText
+                    text: (etyCol.items.length > 1 ? modelData.label + " · " : "") + modelData.source
+                    color: root.accent
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.bodySmall
+                    font.italic: true
+                  }
+                  Text {
+                    textFormat: Text.PlainText
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    text: modelData.text
+                    color: root.foreground
+                    opacity: 0.94
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.subtitle
+                    lineHeight: 1.3
                   }
                 }
               }
@@ -1054,7 +1079,7 @@ Item {
               if (root.tab && (root.hiddenSenses > 0 || root.hasNotes))
                 k.push("Ctrl+M " + (root.showAllSenses ? "fewer definitions"
                   : (root.hiddenSenses > 0 ? root.hiddenSenses + " more definitions" : "notes")))
-              if (root.hasEtymology) k.push("Ctrl+E " + (root.showEtymology ? "hide" : "show") + " etymology")
+              if (root.etymologyTab >= 0) k.push("Ctrl+E " + (root.tabIndex === root.etymologyTab ? "definitions" : "etymology"))
               k.push("Esc close")
               return k.join(" · ")
             }

@@ -63,8 +63,9 @@ test("buildView makes one tab per source with entries, blocks in reading order, 
     { id: "webster1913", name: "Webster's 1913", entries: [] }] })
   assert.equal(v.word, "philosophy")
   assert.equal(v.ipa, "/fɪˈlɒs.ə.fi/")
-  assert.deepEqual(v.tabs.map((t) => t.id), ["wiktionary", "wikipedia"])
-  assert.deepEqual(v.tabs[0].blocks.map((b) => b.kind), ["parts", "pos", "pos", "etymology"])
+  assert.deepEqual(v.tabs.map((t) => t.id), ["wiktionary", "wikipedia", "etymology"])
+  assert.deepEqual(v.tabs[0].blocks.map((b) => b.kind), ["parts", "pos", "pos"])
+  assert.deepEqual(v.tabs[2].blocks.map((b) => [b.kind, b.source]), [["etymology", "Wiktionary"]])
   assert.equal(v.tabs[0].blocks[1].label, "noun")
   assert.equal(v.tabs[0].blocks[1].senses.length, 2)
   assert.deepEqual([v.tabs[1].blocks[0].title, v.tabs[1].blocks[0].subtitle], ["Philosophy", "Study of questions"])
@@ -78,7 +79,8 @@ test("buildView of nothing found has no tabs", () => {
 test("plainText gives a readable copy of a tab", () => {
   const v = Model.buildView({ found: true, word: "philosophy", sections: [wiki] })
   assert.equal(Model.plainText(v.word, v.ipa, v.tabs[0]),
-    "philosophy  /fɪˈlɒs.ə.fi/\nphilo- + -sophy\n\nnoun\n1. A discipline.\n2. A view.\n\nverb\n1. To philosophize.\n\nEtymology: From Greek.")
+    "philosophy  /fɪˈlɒs.ə.fi/\nphilo- + -sophy\n\nnoun\n1. A discipline.\n2. A view.\n\nverb\n1. To philosophize.")
+  assert.equal(Model.plainText(v.word, v.ipa, v.tabs[1]), "philosophy  /fɪˈlɒs.ə.fi/\n\nEtymology: From Greek.")
 })
 
 test("parseSenses moves a long editorial Note: out of the sense", () => {
