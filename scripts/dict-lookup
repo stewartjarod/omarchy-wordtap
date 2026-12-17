@@ -4,6 +4,7 @@
 #   WORDTAP_QUERY="<word or phrase>" dict-lookup      (how the popup runs it)
 #   dict-lookup "<word or phrase>"                    (by hand)
 #   WORDTAP_ONLINE=1 dict-lookup "<word or phrase>"   (online sources too, if configured)
+#   WORDTAP_ONLINE=auto dict-lookup "<word or phrase>"   (online only if config says confirmOnline: false)
 #
 # Consults every source listed in `sources` (~/.config/wordtap/config.json,
 # else the plugin's defaults.json), in order, and prints a single
@@ -26,8 +27,10 @@
 # Offline unless asked: the online sources (Wiktionary via kaikki.org, its search on
 # en.wiktionary.org, Wikipedia) are consulted only when WORDTAP_ONLINE=1 is in the environment.
 # The popup sets it only when the user confirms, on a card that shows the exact text and every host
-# it would go to; a tap, a hotkey or typing never sends anything. Without it nothing here touches
-# the network (fetch refuses too).
+# it would go to. For a tap, a hotkey or typing it passes WORDTAP_ONLINE=auto, which this script
+# turns into 1 only while the user's config says "confirmOnline": false (their standing choice to
+# skip the confirmation), read fresh on every lookup. Otherwise nothing here touches the network
+# (fetch refuses too).
 #
 # The query may be a highlighted password or private message, so it and everything derived from it
 # (candidates, SQL, URLs, results) reach helpers only through stdin or the environment, never their
@@ -270,8 +273,11 @@ fetch_once() {  # <url>
 # Start every fetch_once in parallel and wait for them all: each costs a round trip, so in
 # parallel a lookup that tries several spellings takes about as long as one.
 prefetch() {  # <url>...
-  local u; local -a p=()
-  for u in "$@"; do [[ -n "$u" ]] && { fetch_once "$u" >/dev/null & p+=($!); }; done
+  local u; local -a p=(); local -A seen=()
+  for u in "$@"; do
+    [[ -n "$u" && -z "${seen[$u]:-}" ]] || continue
+    seen[$u]=1; fetch_once "$u" >/dev/null & p+=($!)
+  done
   (( ${#p[@]} )) && { wait "${p[@]}" || true; }   # a miss fails its fetch, not the lookup (set -e)
   return 0
 }
@@ -409,8 +415,7 @@ if [[ -n "${WORDTAP_ONLY:-}" ]]; then
 fi
 
 # The configured online sources, for the popup to name with their hosts before the user sends
-# anything. Then, unless WORDTAP_ONLINE=1, drop them: before the result-cache key, so an offline
-# answer is never stored as the online one.
+# anything. Then, unless WORDTAP_ONLINE=1 (or auto, with confirmation turned off), drop them.
 is_online_kind() { case "$1" in kaikki|wikipedia) return 0 ;; esac; return 1; }
 online_json='[]'
 declare -a offline_only=()
@@ -432,7 +437,13 @@ for f in "$defaults" "$user_config"; do
   v="$("$JQ" -r 'if .confirmOnline == false then "false" elif .confirmOnline == true then "true" else empty end' "$f" 2>/dev/null || true)"
   [[ -n "$v" ]] && confirm_online="$v"
 done
+case "${WORDTAP_ONLINE:-}" in
+  1) ;;
+  auto) if [[ "$confirm_online" == false ]]; then WORDTAP_ONLINE=1; else unset WORDTAP_ONLINE; fi ;;
+  *) unset WORDTAP_ONLINE ;;
+esac
 if [[ "${WORDTAP_ONLINE:-}" == 1 ]]; then
+  export WORDTAP_ONLINE
   [[ "$online_json" != '[]' ]] && online_used=true
 else
   providers=("${offline_only[@]:-}")
