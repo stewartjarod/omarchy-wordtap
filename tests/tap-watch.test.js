@@ -179,3 +179,30 @@ test("a lookup still running past the deadline is killed", () => {
   const { result } = watch({ active: ["y", "y"], loops: 3, taps: 1, job: true, deadline: 0.3 })
   assert.deepEqual(result, { fired: 1, codes: [-9] })
 })
+
+// tap.devices narrows the watch to touchpads whose name matches; it can never add a device udev does
+// not classify as a touchpad, so a filter like ["Apple"] does not pull in an Apple keyboard.
+test("a device name filter only narrows the touchpads udev reports", () => {
+  const probe = `
+import importlib.machinery, importlib.util, io, json, sys
+loader = importlib.machinery.SourceFileLoader("tapwatch", sys.argv[1])
+spec = importlib.util.spec_from_loader("tapwatch", loader)
+m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+devs = {"event0": ("Apple Magic Trackpad", True), "event1": ("Apple Magic Keyboard", False),
+        "event2": ("SynPS/2 Synaptics TouchPad", True), "mice": ("", False)}
+m.os.listdir = lambda d: list(devs)
+m.is_touchpad = lambda ev: devs[ev][1]
+def fake_open(p, *a, **k):
+    ev = p.split("/")[4]
+    return io.StringIO(devs[ev][0] + "\\n")
+m.open = fake_open
+print(json.dumps({"all": m.find_pads([]), "apple": m.find_pads(["apple"]),
+                  "keyboard": m.find_pads(["Keyboard"])}))
+`
+  const r = JSON.parse(execFileSync("python3", ["-I", "-B", "-c", probe, script], { encoding: "utf8" }))
+  assert.deepEqual(r, {
+    all: ["/dev/input/event0", "/dev/input/event2"],
+    apple: ["/dev/input/event0"],
+    keyboard: [],
+  })
+})
