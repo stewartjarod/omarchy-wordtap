@@ -6,6 +6,29 @@ All notable changes to this plugin are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-17
+
+### Added
+- **lookup:** look words up offline; online sources only on confirmation (**breaking**)
+- **lookup:** confirmOnline setting to send lookups online without asking
+- **popup:** etymology gets its own tab; faster online lookups
+
+### Fixed
+- **tap:** apply the device name filter only to udev-classified touchpads
+- **lookup:** bound each lookup and keep nothing it looked up on disk
+- **tap:** ignore taps while the screen is locked
+- **tap:** verify the OCR model before use, and keep lookup files private
+- **popup:** a tap-opened card takes no typing until its search box is clicked
+- **webster:** pin the dictionary text to Project Gutenberg's own file
+- **touchpad:** write only the fixed udev rule as root, never a foreign file
+- **accents:** bound the model download and stamp the verified model
+- **touchpad:** run nothing as root; print the rule's sudo commands instead
+- **popup:** wait for a click before tap-card shortcuts; show all that is sent
+- **popup:** a stray Ctrl+C copies nothing from a tap-opened card
+- **lookup:** lead a session of our own so cleanup never reaches other processes
+- **lookup:** let dict-lookup decide, per lookup, whether confirmation is off
+- **popup:** typing stays offline; docs say what confirmOnline sends
+
 ## [0.5.4] - 2026-12-16
 
 ### Fixed
@@ -95,7 +118,8 @@ All notable changes to this plugin are listed here. The format follows
 - pick the right word on scaled outputs and exit the watcher with the shell
 - **ci:** keep the repo URL out of curl calls and ignore unresolved Quickshell types in qmllint
 
-[Unreleased]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.5.4...HEAD
+[Unreleased]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.5.4...v0.6.0
 [0.5.4]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/stewartjarod/omarchy-wordtap/compare/v0.5.1...v0.5.2
