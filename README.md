@@ -70,6 +70,9 @@ input devices are untouched):
 It writes one udev rule (`/etc/udev/rules.d/70-wordtap-touchpad-uaccess.rules`) that tags devices
 udev classifies as touchpads with `uaccess`, and asks for your password through polkit.
 `touchpad-access status` shows what is readable; `touchpad-access disable` removes the rule.
+The root step is a fixed script written out in the `pkexec` command line: it writes only that rule's
+fixed text, never overwrites a different file at that path, and `disable` removes the file only when
+it still holds exactly that rule.
 Without it, everything else works and the popup tells you taps are not available yet.
 
 ## Install
