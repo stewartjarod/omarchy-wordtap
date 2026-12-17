@@ -42,6 +42,9 @@ Item {
   property bool showAllSenses: false
   property bool closing: false
   property bool reading: false          // the card is up while OCR reads the word under the pointer
+  // A card a tap opened takes no typing until the user clicks its search box: keys still on their way
+  // to the app underneath (a password, a message) are dropped, never shown or looked up.
+  property bool typingArmed: true
   property bool userTab: false          // the user picked a source themselves
   property var anchor: null             // {x, y, mx, my, mw, mh}: where the tap was; null = centre
   property var recents: []              // opt-in (see scripts/history); empty when off
@@ -92,6 +95,10 @@ Item {
     closeTimer.stop()
     root.closing = false
     if (!root.reading) root.anchor = null    // already placed at the tap: the word arriving must not move it
+    // A tap: no typing until a click. A hotkey or the selection opening a closed card: typing at once.
+    // A hand-off to a card already open (the tapped word, its accented reading) changes nothing.
+    if (p.reading === true) root.typingArmed = false
+    else if (!root.opened) root.typingArmed = true
     if (p.reading === true) {
       root.reading = true
       root.query = ""
@@ -513,6 +520,8 @@ Item {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             placeholderText: root.reading ? "Reading…" : "Look up a word…"
+            readOnly: !root.typingArmed
+            onPressed: root.typingArmed = true
             foreground: root.foreground
             accent: root.accent
             font.family: root.fontFamily
@@ -1006,7 +1015,8 @@ Item {
             anchors.rightMargin: Style.spacing.lg
             anchors.verticalCenter: parent.verticalCenter
             elide: Text.ElideRight
-            text: (root.onlineOffer ? "Ctrl+Enter search online · " : "")
+            text: (root.typingArmed ? "" : "Click to type · ")
+              + (root.onlineOffer ? "Ctrl+Enter search online · " : "")
               + (!root.tab ? "Enter look up · Esc"
               : (root.view.tabs.length > 1 ? "Tab source · " : "Enter look up · ") + "Ctrl+E etymology · Ctrl+M senses · Esc")
             color: root.foreground
