@@ -61,26 +61,27 @@ All ship with Omarchy; nothing to install on a stock system.
 
 Tap-to-click off means the compositor never reports a three-finger tap, so Word Tap reads the
 touchpad itself. Grant your login session read access to **touchpads only** (keyboards and other
-input devices are untouched):
+input devices are untouched) with one udev rule. Word Tap runs nothing as root; you run these two
+commands yourself:
 
 ```sh
-~/.config/omarchy/plugins/stewartjarod.wordtap/scripts/touchpad-access enable
+echo 'SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHPAD}=="1", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/70-wordtap-touchpad-uaccess.rules
+sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=input --action=change
 ```
 
-It writes one udev rule (`/etc/udev/rules.d/70-wordtap-touchpad-uaccess.rules`) that tags devices
-udev classifies as touchpads with `uaccess`, and asks for your password through polkit.
-`touchpad-access status` shows what is readable; `touchpad-access disable` removes the rule.
-The root step is a fixed script written out in the `pkexec` command line: it writes only that rule's
-fixed text, never overwrites a different file at that path, and `disable` removes the file only when
-it still holds exactly that rule.
-Without it, everything else works and the popup tells you taps are not available yet.
+The rule tags devices udev classifies as touchpads with `uaccess`, which gives the user at the
+active seat read access to them. If that file already exists with something else in it, it is not
+Word Tap's; leave it alone. `scripts/touchpad-access status` shows what is readable and whether the
+rule is installed (`touchpad-access enable` / `disable` print these commands). Without it,
+everything else works and the popup tells you taps are not available yet.
 
 ## Install
 
 ```sh
 omarchy plugin add https://github.com/stewartjarod/omarchy-wordtap.git --enable
-~/.config/omarchy/plugins/stewartjarod.wordtap/scripts/touchpad-access enable
 ```
+
+Then add the touchpad rule (above) for the tap gesture.
 
 Optional hotkeys in `~/.config/hypr/bindings.lua`:
 
@@ -93,7 +94,8 @@ o.bind("SUPER + ALT + SHIFT + D", "Look up selected text", wordtap .. "lookup-se
 ## Remove
 
 ```sh
-~/.config/omarchy/plugins/stewartjarod.wordtap/scripts/touchpad-access disable
+sudo rm /etc/udev/rules.d/70-wordtap-touchpad-uaccess.rules   # the touchpad rule, if you added it
+sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=input --action=change
 ~/.config/omarchy/plugins/stewartjarod.wordtap/scripts/ocr-accents disable   # if you enabled it
 omarchy plugin remove stewartjarod.wordtap
 rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/wordtap" "${XDG_CACHE_HOME:-$HOME/.cache}/wordtap" \
@@ -133,7 +135,7 @@ live in the plugin's `defaults.json`.
 | What | Where | Notes |
 |---|---|---|
 | Your settings | `~/.config/wordtap/config.json` | Optional. |
-| Webster's database | `~/.cache/wordtap/webster1913.sqlite` | The bundled dictionary, unpacked on first use. Nothing you look up is cached: no answers, no online responses. (Caches left by versions before 0.6 are deleted on the next lookup.) Mode 0700. Safe to delete. |
+| Webster's database | `~/.cache/wordtap/webster1913.sqlite` | The bundled dictionary, unpacked on first use. Nothing you look up is cached: no answers, no online responses. (Caches left by versions before 0.6 are deleted on the next lookup.) Mode 0600 in a 0700 directory. Safe to delete. |
 | Hand-off and work files | `$XDG_RUNTIME_DIR/wordtap/` | The tapped text and position on their way to the card (deleted once read), the one-lookup-at-a-time lock, and each lookup's screenshot, OCR output and results, deleted when it ends (any a killed lookup left are swept on the next). Memory-backed, mode 0700, gone at logout. |
 | Recent words | `~/.local/state/wordtap/history` | Only with `"history": true`. Mode 0600 in a 0700 directory. |
 | Accents model | `~/.local/share/wordtap/tessdata/` | Only after `scripts/ocr-accents enable` (89 MB), with `Latin.verified`, a stamp written once its SHA-256 matched; taps use the model only while the file still matches that stamp. `ocr-accents status` re-checks the SHA-256; `ocr-accents disable` removes both. |
@@ -143,7 +145,10 @@ live in the plugin's `defaults.json`.
 - **Offline by default.** With the shipped settings nothing leaves the machine. With `wiktionary`
   or `wikipedia` in `sources`, the text on the card goes over HTTPS to the hosts named on its
   "Search online" row (kaikki.org and en.wiktionary.org for Wiktionary, en.wikipedia.org for
-  Wikipedia), and only when you press `Ctrl+Enter` or click that row. No account, no API key, no
+  Wikipedia), and only when you press `Ctrl+Enter` or click that row (on a card a tap opened,
+  `Ctrl+Enter` works only once you click its search box). To find an entry, forms of that text go too: its base
+  word (`running` → `run`), its lowercase and Title Case forms, the lemma Wiktionary names for an
+  inflection, and, when nothing is found, the same letters with accents from Wiktionary's search. No account, no API key, no
   analytics. Requests carry a `WordTap/<version>` User-Agent with this repository's URL.
 - Nothing you look up is written to disk (unless you turn on `history`): answers and online
   responses are not cached.

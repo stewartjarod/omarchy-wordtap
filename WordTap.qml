@@ -268,8 +268,9 @@ Item {
     if (root._pending.trim().length === 0) { root.loading = false; return }
     // Absolute interpreter path: never resolve `bash` through an inherited PATH. The query goes in the
     // environment, which only this user can read; any local user can read a command line.
-    var env = ({ WORDTAP_QUERY: root._pending })
-    if (root._pendingOnline) env.WORDTAP_ONLINE = "1"
+    // Only this call decides: control variables the shell itself may have inherited are unset (null).
+    var env = ({ WORDTAP_QUERY: root._pending, WORDTAP_ONLY: null, WORDTAP_ACCENT_RETRY: null, WORDTAP_SETSID: null })
+    env.WORDTAP_ONLINE = root._pendingOnline ? "1" : null
     lookupProc.environment = env
     lookupProc.command = ["/usr/bin/bash", root.scriptPath]
     watchdog.restart()
@@ -555,10 +556,12 @@ Item {
                 if (n < root.view.tabs.length) { root.userTab = true; root.tabIndex = n }
                 e.accepted = true
               }
-              else if (ctrl && (e.key === Qt.Key_Return || e.key === Qt.Key_Enter)) { root.searchOnline(); e.accepted = true }
+              // On a tap-opened card, keys may still be meant for the app underneath (Ctrl+Enter sends a
+              // chat message): the shortcuts that send or copy wait for a click, like typing.
+              else if (ctrl && (e.key === Qt.Key_Return || e.key === Qt.Key_Enter)) { if (root.typingArmed) root.searchOnline(); e.accepted = true }
               else if (ctrl && e.key === Qt.Key_E) { root.showEtymology = !root.showEtymology; e.accepted = true }
               else if (ctrl && e.key === Qt.Key_M) { root.showAllSenses = !root.showAllSenses; e.accepted = true }
-              else if (ctrl && (e.modifiers & Qt.ShiftModifier) && e.key === Qt.Key_C) { root.copyDefinition(); e.accepted = true }
+              else if (ctrl && (e.modifiers & Qt.ShiftModifier) && e.key === Qt.Key_C) { if (root.typingArmed) root.copyDefinition(); e.accepted = true }
             }
           }
 
@@ -630,18 +633,31 @@ Item {
               width: parent.width
               spacing: Style.spacing.xs
               visible: root.onlineOffer
-              Pill {
-                link: true
-                muted: false
-                label: "Search online for “" + root.query.trim() + "” (Ctrl+Enter)"
-                width: Math.min(implicitWidth, parent.width)
-                onClicked: root.searchOnline()
+              // The whole text, wrapped (up to 400 characters): what is shown is what is sent.
+              Text {
+                id: offerLabel
+                textFormat: Text.PlainText
+                width: parent.width
+                wrapMode: Text.WrapAnywhere
+                text: "Search online for “" + root.query.trim() + "”" + (root.typingArmed ? " (Ctrl+Enter)" : "")
+                color: root.accent
+                font.underline: offerHover.containsMouse
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.bodySmall
+                MouseArea {
+                  id: offerHover
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.searchOnline()
+                }
               }
               Text {
                 textFormat: Text.PlainText
                 width: parent.width
                 wrapMode: Text.Wrap
-                text: "Sends this text to " + root.onlineHosts().join(", ") + " ("
+                text: "Sends this text, and forms of it (the base word, other casing, an accented spelling), to "
+                  + root.onlineHosts().join(", ") + " ("
                   + root.onlineSources.map(function (s) { return s.name }).join(", ") + "). Nothing is sent until you do."
                 color: root.foreground
                 opacity: 0.6
@@ -1016,7 +1032,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             elide: Text.ElideRight
             text: (root.typingArmed ? "" : "Click to type · ")
-              + (root.onlineOffer ? "Ctrl+Enter search online · " : "")
+              + (root.onlineOffer && root.typingArmed ? "Ctrl+Enter search online · " : "")
               + (!root.tab ? "Enter look up · Esc"
               : (root.view.tabs.length > 1 ? "Tab source · " : "Enter look up · ") + "Ctrl+E etymology · Ctrl+M senses · Esc")
             color: root.foreground

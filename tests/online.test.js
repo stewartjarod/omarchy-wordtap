@@ -51,7 +51,8 @@ test("every online provider declares the hosts it contacts", () => {
 test("the popup allows online lookups in one place only: searchOnline, behind the offer row", () => {
   const qml = read("WordTap.qml")
   assert.equal((qml.match(/WORDTAP_ONLINE/g) || []).length, 1)
-  assert.match(qml, /if \(root\._pendingOnline\) env\.WORDTAP_ONLINE = "1"/)
+  assert.match(qml, /env\.WORDTAP_ONLINE = root\._pendingOnline \? "1" : null/)
+  assert.match(qml, /var env = \(\{ WORDTAP_QUERY: root\._pending, WORDTAP_ONLY: null, WORDTAP_ACCENT_RETRY: null, WORDTAP_SETSID: null \}\)/)
   const online = qml.match(/runLookup\([^)]*,\s*true\)/g) || []
   assert.deepEqual(online, ["runLookup(root.query, true)"])
   assert.match(qml, /function searchOnline\(\) \{\s*if \(root\.onlineOffer\) runLookup\(root\.query, true\)/)

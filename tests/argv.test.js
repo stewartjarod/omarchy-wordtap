@@ -77,7 +77,7 @@ test("the popup passes the query to dict-lookup in the environment", () => {
   const cmd = qml.match(/lookupProc\.command = \[[^\]]*\]/)
   assert.ok(cmd)
   assert.doesNotMatch(cmd[0], /_pending|query/i)
-  assert.match(qml, /var env = \(\{ WORDTAP_QUERY: root\._pending \}\)/)
+  assert.match(qml, /var env = \(\{ WORDTAP_QUERY: root\._pending,/)
   assert.match(qml, /lookupProc\.environment = env\b/)
 })
 
