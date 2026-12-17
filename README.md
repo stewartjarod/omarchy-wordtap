@@ -136,7 +136,7 @@ live in the plugin's `defaults.json`.
 | Webster's database | `~/.cache/wordtap/webster1913.sqlite` | The bundled dictionary, unpacked on first use. Nothing you look up is cached: no answers, no online responses. (Caches left by versions before 0.6 are deleted on the next lookup.) Mode 0700. Safe to delete. |
 | Hand-off and work files | `$XDG_RUNTIME_DIR/wordtap/` | The tapped text and position on their way to the card (deleted once read), the one-lookup-at-a-time lock, and each lookup's screenshot, OCR output and results, deleted when it ends (any a killed lookup left are swept on the next). Memory-backed, mode 0700, gone at logout. |
 | Recent words | `~/.local/state/wordtap/history` | Only with `"history": true`. Mode 0600 in a 0700 directory. |
-| Accents model | `~/.local/share/wordtap/tessdata/` | Only after `scripts/ocr-accents enable` (89 MB), with the stamp of its verified checksum. `ocr-accents disable` removes both. |
+| Accents model | `~/.local/share/wordtap/tessdata/` | Only after `scripts/ocr-accents enable` (89 MB), with `Latin.verified`, a stamp written once its SHA-256 matched; taps use the model only while the file still matches that stamp. `ocr-accents status` re-checks the SHA-256; `ocr-accents disable` removes both. |
 
 ## Privacy
 
@@ -180,6 +180,9 @@ live in the plugin's `defaults.json`.
   (`86fb9c28c32008ea288ca4bcf34f4f0d3d11ccf9e0898294d98b73671497f1d3`): it refuses any other bytes. It
   rebuilds the bundled database from that one file with our own parser (`tools/build-webster-db.py`);
   no other dictionary data or code is used.
+- The optional accents model (`scripts/ocr-accents`) is `script/Latin.traineddata` from
+  [tesseract-ocr/tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) at commit
+  `87416418657359cb625c412a48b6e1d6d41c29bd`, Apache-2.0, downloaded only on request and pinned by SHA-256.
 - Wiktionary and Wikipedia content is CC BY-SA 4.0; Wiktionary data via Kaikki.org (Tatu Ylonen,
   wiktextract).
 
