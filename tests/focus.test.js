@@ -1,0 +1,19 @@
+"use strict"
+// A tap opens the card while the user may still be typing into the app underneath. That typing must
+// not land in the card's search box (where it would show, and be looked up): a tap-opened card is
+// read-only until the user clicks the box. Hotkey and selection lookups take typing at once.
+const test = require("node:test")
+const assert = require("node:assert/strict")
+const fs = require("fs")
+const path = require("path")
+
+const qml = fs.readFileSync(path.join(__dirname, "..", "WordTap.qml"), "utf8")
+
+test("a tap-opened card takes no typing until the search box is clicked", () => {
+  assert.match(qml, /property bool typingArmed: true/)
+  assert.match(qml, /if \(p\.reading === true\) root\.typingArmed = false\s*\n\s*else if \(!root\.opened\) root\.typingArmed = true/)
+  assert.match(qml, /readOnly: !root\.typingArmed/)
+  assert.match(qml, /onPressed: root\.typingArmed = true/)
+  // Nothing else arms typing.
+  assert.equal((qml.match(/typingArmed = true/g) || []).length, 2)
+})
