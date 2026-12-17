@@ -27,12 +27,18 @@
 # en.wiktionary.org, Wikipedia) are consulted only when WORDTAP_ONLINE=1 is in the environment.
 # The popup sets it only when the user confirms, on a card that shows the exact text and every host
 # it would go to; a tap, a hotkey or typing never sends anything. Without it nothing here touches
-# the network (fetch_cached refuses too).
+# the network (fetch refuses too).
 #
 # The query may be a highlighted password or private message, so it and everything derived from it
 # (candidates, SQL, URLs, results) reach helpers only through stdin or the environment, never their
 # arguments: any local user can read a process's command line in /proc/<pid>/cmdline, while its
-# environment is readable by the same user only. tests/argv.test.js guards this.
+# environment is readable by the same user only. tests/argv.test.js guards this. Nothing derived
+# from it is written to disk either: answers and online responses are not cached (only the
+# unpacked Webster's database lives in ~/.cache/wordtap), and the parallel providers' outputs go to
+# a private directory under $XDG_RUNTIME_DIR, removed on exit.
+#
+# One lookup takes at most DEADLINE seconds, every helper it started included: it leads its own
+# process group, and the deadline, a SIGTERM (the popup's watchdog) and any exit stop the group.
 set -euo pipefail
 
 # Run under a fixed, trusted PATH and resolve every helper to an absolute path, so a
@@ -51,6 +57,30 @@ HEAD="$(pin head)"; WC="$(pin wc)"; MV="$(pin mv)"; RM="$(pin rm)"; MKDIR="$(pin
 CHMOD="$(pin chmod)"; MKTEMP="$(pin mktemp)"; DIRNAME="$(pin dirname)"; BASENAME="$(pin basename)"
 SED="$(pin sed)"; AWK="$(pin awk)"; TR="$(pin tr)"
 CURL="$(pin curl)"; SHA256SUM="$(pin sha256sum)"; FIND="$(pin find)"; ICONV="$(pin iconv)"
+SETSID="$(pin setsid)"; SLEEP="$(pin sleep)"
+
+readonly DEADLINE=8                 # seconds; the popup's watchdog gives up at 10
+readonly MAX_OUTPUT_BYTES=1000000   # a larger answer is dropped, before it reaches the popup
+
+# The accent retry below re-runs this script inside our group and under our deadline.
+work=""
+if [[ -z "${WORDTAP_ACCENT_RETRY:-}" ]]; then
+  own_group() { local st pg; st="$(</proc/$$/stat)"; read -r _ _ pg _ <<<"${st##*) }"; [[ "$pg" == "$$" ]]; }
+  if ! own_group; then
+    [[ -z "${WORDTAP_SETSID:-}" ]] || exit 1   # setsid could not make us a group leader
+    WORDTAP_SETSID=1 exec "$SETSID" -- /usr/bin/bash "${BASH_SOURCE[0]}" "$@"
+  fi
+  stop_group() {
+    trap '' TERM
+    kill -TERM -- "-$$" 2>/dev/null
+    trap - TERM
+    [[ -n "$work" ]] && "$RM" -rf -- "$work"
+    return 0
+  }
+  trap stop_group EXIT
+  trap 'exit 143' TERM INT HUP
+  ( "$SLEEP" "$DEADLINE"; kill -TERM -- "-$$" ) 2>/dev/null &
+fi
 
 # Hard cap on the decompressed dictionary (real DB is ~28 MB); bounds a
 # decompression bomb from exhausting storage.
@@ -208,34 +238,21 @@ suggest_sqlite() {
   printf '[]'
 }
 
-# Fetch an https URL through a per-source response cache. Hits are kept for
-# <ttl_days>, and a 404 for a day, so repeat lookups never wait on the network. A
-# timeout or outage is not remembered: the next lookup tries again. Prints the body;
-# returns 1 on a miss.
-fetch_cached() {
-  local sub="$1" ttl_days="$2" url="$3"
-  local dir="$cache_dir/$sub" key file body tmp
+# Fetch an https URL (no redirects, size- and time-capped) and print the body; return 1 on anything
+# but a 200. Nothing is cached: the response would record what was looked up. Never runs without
+# WORDTAP_ONLINE=1 (see the top).
+user_agent="WordTap/$("$JQ" -r '.version // "0"' "$plugin_dir/manifest.json" 2>/dev/null) (+https://github.com/stewartjarod/omarchy-wordtap)"
+fetch() {  # <url>
   [[ "${WORDTAP_ONLINE:-}" == 1 ]] || return 1   # never online unless the user asked (see the top)
-  [[ -L "$cache_dir" || -L "$dir" ]] && return 1
-  "$MKDIR" -p -- "$dir" 2>/dev/null && "$CHMOD" 700 -- "$cache_dir" "$dir" 2>/dev/null || true
-  key="$(printf '%s' "$url" | "$SHA256SUM")"; file="$dir/${key%% *}"
-  if [[ -f "$file.miss" && ! -L "$file.miss" && -n "$("$FIND" "$file.miss" -mtime -1 2>/dev/null)" ]]; then
-    return 1
-  fi
-  if [[ -f "$file" && ! -L "$file" && -n "$("$FIND" "$file" -mtime -"$ttl_days" 2>/dev/null)" ]]; then
-    printf '%s' "$(<"$file")"; return 0
-  fi
   # The URL holds the word, so curl reads it from a config on stdin (-K -), quoted per curl's rules.
-  local quoted="${url//\\/\\\\}" code; quoted="${quoted//\"/\\\"}"
-  tmp="$("$MKTEMP" -- "$dir/.fetch.XXXXXX" 2>/dev/null)" || return 1
-  code="$(printf 'url = "%s"\n' "$quoted" | "$CURL" -sS --proto =https -A "WordTap/0.1 (Omarchy shell plugin)" \
-    --max-time 4 --max-filesize 8388608 -o "$tmp" -w '%{http_code}' -K - 2>/dev/null)" || true
-  if [[ "$code" == 200 && -s "$tmp" ]]; then
-    "$MV" -f -- "$tmp" "$file"; printf '%s' "$(<"$file")"; return 0
-  fi
-  "$RM" -f -- "$tmp"
-  if [[ "$code" == 404 ]]; then : >"$file.miss" 2>/dev/null || true; fi
-  return 1
+  local quoted="${1//\\/\\\\}" out code; quoted="${quoted//\"/\\\"}"
+  out="$(printf 'url = "%s"\n' "$quoted" | "$CURL" -sS --proto =https --max-redirs 0 -A "$user_agent" \
+    --connect-timeout 3 --max-time 4 --max-filesize 8388608 -w '\n%{http_code}' -K - 2>/dev/null)" || return 1
+  code="${out##*$'\n'}"
+  [[ "$code" == 200 ]] || return 1
+  out="${out%$'\n'*}"
+  [[ -n "$out" ]] || return 1
+  printf '%s' "$out"
 }
 
 # Query Kaikki.org's machine-readable Wiktionary (every language; scripts/kaikki.jq
@@ -246,11 +263,11 @@ kaikki_url() {  # <base> <word>
   WT_BASE="$1" WT_S="$2" "$JQ" -jn '$ENV.WT_S as $s | "\($ENV.WT_BASE)/\($s[0:1]|@uri)/\($s[0:2]|@uri)/\($s|@uri).jsonl"'
 }
 query_kaikki() {
-  local base="$1" ttl_days="$2" max_tries="$3"; shift 3
+  local base="$1" max_tries="$2"; shift 2
   local c raw out lemma lraw lout tries=0
   for c in "$@"; do
     (( tries++ < max_tries )) || break
-    raw="$(fetch_cached kaikki "$ttl_days" "$(kaikki_url "$base" "$c")")" || continue
+    raw="$(fetch "$(kaikki_url "$base" "$c")")" || continue
     out="$(WORDTAP_WORD="$c" WORDTAP_ENGLISH_ONLY="${KAIKKI_EN_ONLY:-}" "$JQ" -cs -f "$plugin_dir/scripts/kaikki.jq" <<<"$raw" 2>/dev/null || true)"
     # An inflection ("berries" = "plural of berry") carries no etymology of its
     # own, so append the lemma's entries when every sense is a form-of.
@@ -258,7 +275,7 @@ query_kaikki() {
       | [.[].senses[]?] as $s
       | if ($s|length) > 0 and all($s[]; .form_of) then $s[0].form_of[0].word // "" else "" end' <<<"$raw" 2>/dev/null || true)"
     if [[ -n "$lemma" && "$lemma" != "$c" && -n "$out" ]] \
-      && lraw="$(fetch_cached kaikki "$ttl_days" "$(kaikki_url "$base" "$lemma")")"; then
+      && lraw="$(fetch "$(kaikki_url "$base" "$lemma")")"; then
       lout="$(WORDTAP_WORD="$lemma" WORDTAP_ENGLISH_ONLY="${KAIKKI_EN_ONLY:-}" "$JQ" -cs -f "$plugin_dir/scripts/kaikki.jq" <<<"$lraw" 2>/dev/null || true)"
       [[ -n "$lout" ]] && out="$(printf '%s\n%s' "$out" "$lout" | "$JQ" -cs 'add' 2>/dev/null || printf '%s' "$out")"
     fi
@@ -272,13 +289,13 @@ query_kaikki() {
 # Wikipedia page summary, for the proper nouns (companies, places, people) a
 # dictionary lacks. Disambiguation pages are skipped. Prints a JSON array.
 query_wikipedia() {
-  local base="$1" ttl_days="$2"; shift 2
+  local base="$1"; shift
   local t raw out
   for t in "$@"; do
     [[ -n "$t" ]] || continue
-    raw="$(fetch_cached wikipedia "$ttl_days" "$base/$(WT_S="$t" "$JQ" -jn '$ENV.WT_S|gsub(" ";"_")|@uri')")" || continue
+    raw="$(fetch "$base/$(WT_S="$t" "$JQ" -jn '$ENV.WT_S|gsub(" ";"_")|@uri')")" || continue
     out="$("$JQ" -c 'select(.type == "standard" and (.extract // "") != "")
-      | [{headword: (.title + (if .description then " · " + .description else "" end)), text: .extract}]' \
+      | [{headword: ((.title + (if .description then " · " + .description else "" end))[:200]), text: .extract[:3000]}]' \
       <<<"$raw" 2>/dev/null || true)"
     if [[ -n "$out" && "$out" != "[]" ]]; then printf '%s' "$out"; return 0; fi
   done
@@ -293,7 +310,7 @@ fold() { "$ICONV" -f utf-8 -t ascii//TRANSLIT 2>/dev/null | "$TR" '[:upper:]' '[
 # never another word. Prints that spelling; fails when there is none.
 accent_fix() {  # <phrase>
   local raw want t
-  raw="$(fetch_cached suggest 30 "https://en.wiktionary.org/w/api.php?action=opensearch&format=json&namespace=0&limit=10&search=$(WT_S="$1" "$JQ" -jn '$ENV.WT_S|@uri')")" || return 1
+  raw="$(fetch "https://en.wiktionary.org/w/api.php?action=opensearch&format=json&namespace=0&limit=10&search=$(WT_S="$1" "$JQ" -jn '$ENV.WT_S|@uri')")" || return 1
   want="$(printf '%s' "$1" | fold)"
   while IFS= read -r t; do
     if [[ "$t" == *[![:ascii:]]* && "$(printf '%s' "$t" | fold)" == "$want" ]]; then printf '%s' "$t"; return 0; fi
@@ -303,11 +320,10 @@ accent_fix() {  # <phrase>
 
 # Results for one online provider, by its descriptor. Prints a JSON array.
 query_online() {
-  local desc="$1" kind base ttl
+  local desc="$1" kind base
   kind="$("$JQ" -r '.kind // ""' "$desc")"
   base="$("$JQ" -r '.base // ""' "$desc")"
-  ttl="$("$JQ" -r '.cacheDays // 30' "$desc")"
-  [[ "$base" == https://* && "$ttl" =~ ^[0-9]+$ ]] || { printf '[]'; return 0; }
+  [[ "$base" == https://* ]] || { printf '[]'; return 0; }
   case "$kind" in
     kaikki)
       # Proper nouns live under their capitalized headword ("Paris" the city,
@@ -316,19 +332,30 @@ query_online() {
       # only, or a sentence-initial "Hotel" would show the German noun; another
       # language's comes in when nothing English matched ("Léonard", a French name).
       local cased='[]' lower
-      [[ "$cased_phrase" != "$norm" ]] && cased="$(KAIKKI_EN_ONLY=1 query_kaikki "$base" "$ttl" 2 "$cased_phrase" "$cased_first")"
-      lower="$(query_kaikki "$base" "$ttl" 3 "${cands[@]}")"
+      [[ "$cased_phrase" != "$norm" ]] && cased="$(KAIKKI_EN_ONLY=1 query_kaikki "$base" 2 "$cased_phrase" "$cased_first")"
+      lower="$(query_kaikki "$base" 3 "${cands[@]}")"
       if [[ "$cased" == "[]" && "$lower" == "[]" && "$cased_phrase" != "$norm" ]]; then
-        cased="$(query_kaikki "$base" "$ttl" 2 "$cased_phrase" "$cased_first")"
+        cased="$(query_kaikki "$base" 2 "$cased_phrase" "$cased_first")"
       fi
       printf '%s\n%s' "$cased" "$lower" | "$JQ" -cs 'add'
       ;;
     wikipedia)
-      query_wikipedia "$base" "$ttl" "$cased_phrase" "$title_phrase"
+      query_wikipedia "$base" "$cased_phrase" "$title_phrase"
       ;;
     *) printf '[]' ;;
   esac
 }
+
+# ---- forget what older versions kept ----------------------------------------
+# Up to 0.5.x, answers and online responses were cached here, recording what was looked up.
+# Delete them, and an unpacked database a killed lookup left half-written.
+if [[ -d "$cache_dir" && ! -L "$cache_dir" ]]; then
+  for sub in kaikki wikipedia suggest result; do
+    if [[ -e "$cache_dir/$sub" || -L "$cache_dir/$sub" ]]; then "$RM" -rf -- "$cache_dir/$sub"; fi
+  done
+  "$RM" -f -- "$cache_dir/.pruned"
+  "$FIND" "$cache_dir" -maxdepth 1 -type f -name '.*.sqlite.*' -mmin +10 -delete 2>/dev/null || true
+fi
 
 # ---- read provider order -------------------------------------------------
 order_json='["webster1913"]'
@@ -374,26 +401,10 @@ else
   [[ -n "${providers[*]:-}" ]] || providers=()
 fi
 
-# The finished answer, kept for a few hours (the sources behind it keep their own, longer, caches).
-# Keyed on the query and the source list; only a found answer is kept, never a miss or a timeout.
-result_cache=""
-if [[ -z "${WORDTAP_ACCENT_RETRY:-}" ]]; then
-  key="$(printf '%s\n%s\n%s\n%s' "$raw_query" "${providers[*]:-}" "$online_json" "$("$JQ" -r .version "$plugin_dir/manifest.json" 2>/dev/null)" | "$SHA256SUM" | "$AWK" '{print $1}')"
-  result_cache="$cache_dir/result"
-  if [[ -d "$cache_dir" && ! -L "$cache_dir" && -d "$result_cache" && ! -L "$result_cache" && -f "$result_cache/$key" && ! -L "$result_cache/$key" ]] \
-    && [[ -n "$("$FIND" "$result_cache/$key" -mmin -360 2>/dev/null)" ]]; then
-    emit "$(<"$result_cache/$key")"
-  fi
-fi
-store_result() {  # <json>: print it, and keep it when something was found
+# The answer, bounded: one too large for the popup is dropped here, before it is printed.
+store_result() {  # <json>
+  if (( ${#1} > MAX_OUTPUT_BYTES )); then fail_empty; fi
   printf '%s' "$1"
-  [[ -n "$result_cache" ]] || return 0
-  "$JQ" -e '.found == true' >/dev/null 2>&1 <<<"$1" || return 0
-  [[ ! -L "$cache_dir" ]] || return 0
-  "$MKDIR" -p -- "$result_cache" && "$CHMOD" 700 -- "$cache_dir" "$result_cache" 2>/dev/null || true
-  [[ -d "$result_cache" && ! -L "$result_cache" ]] || return 0
-  local tmp; tmp="$("$MKTEMP" -- "$result_cache/.new.XXXXXX")" || return 0
-  printf '%s' "$1" >"$tmp" && "$MV" -f -- "$tmp" "$result_cache/$key" || "$RM" -f -- "$tmp"
 }
 
 # ---- consult each provider ----------------------------------------------
@@ -402,15 +413,29 @@ suggestions='[]'
 any_found=0
 
 # Online providers run in parallel so their latencies don't add up.
-work="$("$MKTEMP" -d)"; trap '"$RM" -rf -- "$work"' EXIT
+declare -a jobs_started=()
+# The providers' outputs, in a private directory under $XDG_RUNTIME_DIR (never a shared /tmp).
+# stop_group removes it; the accent retry removes its own.
+# (Run by hand without one, a private 0700 temporary directory.)
+if [[ -n "${XDG_RUNTIME_DIR:-}" ]]; then
+  rdir="$XDG_RUNTIME_DIR/wordtap"
+  [[ ! -L "$rdir" ]] || fail_empty
+  "$MKDIR" -p -m 700 -- "$rdir" && [[ -d "$rdir" && ! -L "$rdir" && -O "$rdir" ]] || fail_empty
+  "$FIND" "$rdir" -maxdepth 1 -type d -name 'lookup.*' -mmin +10 -exec "$RM" -rf -- {} + 2>/dev/null || true
+  work="$("$MKTEMP" -d -- "$rdir/lookup.XXXXXX")" || fail_empty
+else
+  work="$("$MKTEMP" -d)" || fail_empty
+fi
+if [[ -n "${WORDTAP_ACCENT_RETRY:-}" ]]; then trap '"$RM" -rf -- "$work"' EXIT; fi
 for pid in "${providers[@]}"; do
   desc="$plugin_dir/providers/$pid.json"
   [[ -n "$pid" && "$pid" != */* && -f "$desc" ]] || continue
   case "$("$JQ" -r '.kind // ""' "$desc")" in
-    kaikki|wikipedia) query_online "$desc" >"$work/$pid" & ;;
+    kaikki|wikipedia) query_online "$desc" >"$work/$pid" & jobs_started+=($!) ;;
   esac
 done
-wait
+# These jobs only: a bare `wait` would also wait for the deadline timer.
+(( ${#jobs_started[@]} )) && wait "${jobs_started[@]}"
 
 for pid in "${providers[@]}"; do
   [[ -n "$pid" && "$pid" != */* ]] || continue
