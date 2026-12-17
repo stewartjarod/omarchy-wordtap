@@ -21,6 +21,9 @@
 set -uo pipefail
 ARGC=$#
 DEADLINE=15          # seconds a lookup may take in all, OCR and hand-off to the card included
+# A fixed, trusted PATH, like the other scripts: no helper is resolved through an inherited one.
+export PATH=/usr/local/bin:/usr/bin:/bin:/usr/share/omarchy/bin
+LOCK_HELPER=/usr/share/omarchy/bin/omarchy-hyprland-session-locked
 
 # A process group of our own, so the deadline and the cleanup below reach every helper we start,
 # tesseract inside its background pipelines included. tap-watch starts us leading one; a key
@@ -35,19 +38,37 @@ grouped=0; own_group && grouped=1
 export LC_ALL=C.UTF-8
 umask 077   # the screenshot and OCR files are ours alone
 
-# One at a time. The testing mode (three arguments) reads no screen and takes no lock.
-lockfd=""
-if (( ARGC != 3 )) && [[ -n "${XDG_RUNTIME_DIR:-}" ]]; then
-  lockdir="$XDG_RUNTIME_DIR/wordtap"
-  [[ ! -L "$lockdir" ]] && mkdir -p -m 700 -- "$lockdir" && [[ -d "$lockdir" && -O "$lockdir" ]] || exit 0
-  { exec {lockfd}>>"$lockdir/lookup.lock"; } 2>/dev/null && flock -n "$lockfd" || exit 0
+# Never on the lock screen: no screenshot, no selection read, no card left behind it. Omarchy's
+# helper exits 0 locked, 1 unlocked, 2 undetermined; only 1 goes on. Without it (older Omarchy),
+# the same test: Hyprland lists LOCK among the reasons a monitor cannot go solitary.
+screen_unlocked() {
+  if [[ -x "$LOCK_HELPER" ]]; then
+    timeout 2 "$LOCK_HELPER" >/dev/null 2>&1; [[ $? == 1 ]]; return
+  fi
+  timeout 2 hyprctl monitors -j 2>/dev/null | jq -e '
+    map(.solitaryBlockedBy // []) | length > 0 and (any(.[]; index("LOCK")) | not)
+      and any(.[]; index("WORKSPACE") | not)' >/dev/null 2>&1
+}
+
+# One at a time, in a private directory under $XDG_RUNTIME_DIR that also holds the screenshot and
+# OCR files (never a shared /tmp). The testing mode (three arguments) reads no screen and takes no lock.
+lockfd="" workroot=""
+if (( ARGC != 3 )); then
+  screen_unlocked || exit 0
+  [[ -n "${XDG_RUNTIME_DIR:-}" ]] || exit 0
+  workroot="$XDG_RUNTIME_DIR/wordtap"
+  [[ ! -L "$workroot" ]] && mkdir -p -m 700 -- "$workroot" && [[ -d "$workroot" && -O "$workroot" ]] || exit 0
+  { exec {lockfd}>>"$workroot/lookup.lock"; } 2>/dev/null && flock -n "$lockfd" || exit 0
+  # Holding the lock, no other lookup is running: anything here is left over from a killed one.
+  find "$workroot" -maxdepth 1 -type d -name 'shot.*' -exec rm -rf -- {} + 2>/dev/null
 fi
 
 W=500 H=70 SCALE=3   # capture box around the cursor (px) and OCR upscale
 MAX_DIST=10          # how far (screen px) the cursor may be from a word
 MAX_PHRASE_WORDS=8   # longest highlighted phrase a tap picks up
 
-tmp="$(mktemp -d)"
+if [[ -n "$workroot" ]]; then tmp="$(mktemp -d -- "$workroot/shot.XXXXXX")" || exit 0
+else tmp="$(mktemp -d)" || exit 0; fi
 summon="$(dirname "${BASH_SOURCE[0]}")/summon"
 opened=0 handed=0   # whether the card is already up (reading), and whether the word has gone to it
 timer=""
@@ -202,7 +223,16 @@ magick "$tmp/shot.png" -colorspace gray "${negate[@]}" -resize "$size" "$tmp/pla
 # English a little worse, so below it only restores accents to the word English read.
 accent_dir="${XDG_DATA_HOME:-$HOME/.local/share}/wordtap/tessdata"
 apid=""
-if [[ -f "$accent_dir/Latin.traineddata" ]]; then
+# Only the model scripts/ocr-accents installed and checked: its stamp records the size, mtime and
+# inode of the file whose SHA-256 it verified, so a replaced or altered file is not loaded.
+latin_ok() {
+  local m="$accent_dir/Latin.traineddata" v="$accent_dir/Latin.verified" want got a b c
+  [[ -f "$m" && ! -L "$m" && -f "$v" && ! -L "$v" ]] || return 1
+  read -r a b c _ <"$v" 2>/dev/null || return 1
+  want="$a $b $c"; got="$(stat -c '%s %Y %i' -- "$m" 2>/dev/null)" || return 1
+  [[ "$want" == "$got" ]]
+}
+if latin_ok; then
   AW=240 AH=40; (( AW > W )) && AW=$W; (( AH > H )) && AH=$H
   ax=$(( cx - AW / 2 )); (( ax > x0 + W - AW )) && ax=$(( x0 + W - AW )); (( ax < x0 )) && ax=$x0
   ay=$(( cy - AH / 2 )); (( ay > y0 + H - AH )) && ay=$(( y0 + H - AH )); (( ay < y0 )) && ay=$y0
