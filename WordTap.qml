@@ -463,7 +463,7 @@ Item {
 
       function focusSearch() {
         searchField.forceActiveFocus()
-        searchField.selectAll()
+        if (root.typingArmed) searchField.selectAll()   // nothing selected for a stray Ctrl+C to copy
       }
       function setText(q) { if (searchField.text !== q) searchField.text = q }
       function scrollBy(dy) {
@@ -522,7 +522,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             placeholderText: root.reading ? "Reading…" : "Look up a word…"
             readOnly: !root.typingArmed
-            onPressed: root.typingArmed = true
+            onPressed: { root.typingArmed = true }
             foreground: root.foreground
             accent: root.accent
             font.family: root.fontFamily
@@ -549,6 +549,8 @@ Item {
             Keys.onBacktabPressed: function (e) { card.cycleTab(-1); e.accepted = true }
             Keys.onPressed: function (e) {
               var ctrl = e.modifiers & Qt.ControlModifier
+              // A tap-opened card: a Ctrl+C meant for the app underneath must not replace the clipboard.
+              if (!root.typingArmed && (e.matches(StandardKey.Copy) || e.matches(StandardKey.Cut))) { e.accepted = true; return }
               if (e.key === Qt.Key_PageUp) { card.scrollBy(-scroller.height * 0.9); e.accepted = true }
               else if (e.key === Qt.Key_PageDown) { card.scrollBy(scroller.height * 0.9); e.accepted = true }
               else if ((e.modifiers & Qt.AltModifier) && e.key >= Qt.Key_1 && e.key <= Qt.Key_9) {
