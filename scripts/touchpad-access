@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
-# Give your login session read access to touchpads, so Word Tap can see
-# three-finger taps while tap-to-click stays off.
-#
-#   touchpad-access status    # can the current user read every touchpad?
-#   touchpad-access enable    # add the udev rule (asks for your password via polkit)
-#   touchpad-access disable   # remove it again
-#
-# The rule tags only devices udev classifies as touchpads (ID_INPUT_TOUCHPAD=1)
-# with "uaccess", which grants the user of the active seat an ACL on them.
+# Touchpad access for Word Tap's three-finger tap (tap-to-click can stay off, so Word Tap reads the
+# touchpad itself). One udev rule tags only devices udev classifies as touchpads
+# (ID_INPUT_TOUCHPAD=1) with "uaccess", which grants the user of the active seat an ACL on them.
 # Keyboards and every other input device keep their root:input permissions.
+#
+#   touchpad-access status    # can the current user read every touchpad? is the rule installed?
+#   touchpad-access enable    # print the commands that add the rule (you run them, with sudo)
+#   touchpad-access disable   # print the commands that remove it
+#
+# Word Tap never runs anything as root itself: adding or removing the rule is two commands you run
+# yourself, printed here and in the README, with the rule written out in full.
 set -euo pipefail
 
 rule_file=/etc/udev/rules.d/70-wordtap-touchpad-uaccess.rules
+rule='SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHPAD}=="1", TAG+="uaccess"'
+reload='sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=input --action=change'
 
 touchpads() {
   local ev dev
@@ -29,54 +32,38 @@ status() {
     if [[ -r "$t" ]]; then ok=$((ok + 1)); echo "readable    $t"; else echo "no access   $t"; fi
   done < <(touchpads)
   (( n > 0 )) || { echo "no touchpads found"; return 1; }
-  [[ -f "$rule_file" ]] && echo "rule: $rule_file" || echo "rule: not installed"
+  if [[ ! -e "$rule_file" ]]; then echo "rule: not installed (see: ${0##*/} enable)"
+  elif grep -qxF -- "$rule" "$rule_file"; then echo "rule: $rule_file"
+  else echo "rule: $rule_file exists but does not hold the Word Tap rule"; fi
   (( ok == n ))
-}
-
-# The only thing that runs as root, written out in full in the pkexec command line: its text,
-# including the rule it writes, is fixed here and nothing from stdin, the environment or the caller
-# goes into the file. Its one argument is the action ("enable" or "disable"). It never overwrites
-# or deletes a file at that path unless the file holds exactly this rule; anything else there is
-# left alone and reported.
-privileged() {
-  # shellcheck disable=SC2016  # the expansions happen in the root shell, on purpose
-  pkexec /bin/sh -c 'set -eu
-PATH=/usr/bin:/bin
-f=/etc/udev/rules.d/70-wordtap-touchpad-uaccess.rules
-rule() {
-  cat <<\RULE
-# Word Tap: let the active seat user read touchpads (three-finger tap lookup).
-SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHPAD}=="1", TAG+="uaccess"
-RULE
-}
-ours() { [ -f "$f" ] && [ ! -L "$f" ] && rule | cmp -s - "$f"; }
-case "$1" in
-  enable)
-    if ours; then
-      :
-    elif [ -e "$f" ] || [ -L "$f" ]; then
-      echo "touchpad-access: $f already exists with other content; not touching it" >&2; exit 3
-    else
-      t=$(mktemp /etc/udev/rules.d/.wordtap-touchpad.XXXXXX)
-      rule >"$t"; chmod 644 "$t"; mv -f "$t" "$f"
-    fi ;;
-  disable)
-    if ours; then
-      rm -f "$f"
-    elif [ -e "$f" ] || [ -L "$f" ]; then
-      echo "touchpad-access: $f is not the Word Tap rule; not removing it" >&2; exit 3
-    else
-      exit 0
-    fi ;;
-  *) exit 2 ;;
-esac
-udevadm control --reload
-udevadm trigger --subsystem-match=input --action=change' touchpad-access "$1"
-  if [[ "$1" == enable ]]; then sleep 1; status; else echo "Word Tap rule removed ($rule_file)"; fi
 }
 
 case "${1:-status}" in
   status) status ;;
-  enable|disable) privileged "$1" ;;
+  enable)
+    if [[ -f "$rule_file" ]] && grep -qxF -- "$rule" "$rule_file"; then
+      echo "The Word Tap rule is already installed ($rule_file)."; exit 0
+    elif [[ -e "$rule_file" ]]; then
+      echo "$rule_file already exists; check it holds only this line before changing anything:"
+      echo "  $rule"
+      exit 0
+    fi
+    cat <<MSG
+Word Tap runs nothing as root. To let your login session read touchpads, run:
+
+  echo '$rule' | sudo tee $rule_file
+  $reload
+
+Then \`${0##*/} status\` should list every touchpad as readable.
+MSG
+    ;;
+  disable)
+    cat <<MSG
+To remove the rule, run:
+
+  sudo rm $rule_file
+  $reload
+MSG
+    ;;
   *) echo "usage: ${0##*/} [status|enable|disable]" >&2; exit 2 ;;
 esac

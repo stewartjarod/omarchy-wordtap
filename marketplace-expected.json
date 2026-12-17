@@ -4,6 +4,6 @@
     "privilege"
   ],
   "reasons": {
-    "privilege": "scripts/touchpad-access runs pkexec once, at the user's request, to add or remove a udev rule tagging touchpads (ID_INPUT_TOUCHPAD) with uaccess so the tap watcher can read them. Nothing runs privileged otherwise."
+    "privilege": "No plugin code elevates. The README and scripts/touchpad-access print two sudo commands the user runs once, by hand, to add or remove a udev rule (written out in full) tagging touchpads (ID_INPUT_TOUCHPAD) with uaccess so the tap watcher can read them."
   }
 }
