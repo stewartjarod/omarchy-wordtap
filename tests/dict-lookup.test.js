@@ -8,6 +8,7 @@ const path = require("path")
 const { spawnSync } = require("child_process")
 
 const script = path.join(__dirname, "..", "scripts", "dict-lookup")
+const root = path.join(__dirname, "..")
 function sandbox(sources, fn) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "wordtap-dl-"))
   const cfg = path.join(root, "config"), cache = path.join(root, "cache")
@@ -46,7 +47,7 @@ test("caches written by older versions are deleted", () => sandbox(["webster1913
 
 // One lookup at a time is bounded: it leads its own process group, so the popup's watchdog (SIGTERM)
 // and the deadline stop every helper it started, not just the shell.
-test("dict-lookup runs in its own process group under a deadline", () => {
+test("dict-lookup runs in its own session under a deadline", () => {
   const src = fs.readFileSync(script, "utf8")
   assert.match(src, /exec "\$SETSID" -w -- \/usr\/bin\/bash "\$\{BASH_SOURCE\[0\]\}"/)
   assert.match(src, /trap stop_group EXIT/)
@@ -73,10 +74,39 @@ test("dict-lookup's cleanup never signals the processes it shares a pipeline wit
   assert.equal(r.stdout.trim(), "0 0", r.stderr)
 })
 
-// Every spelling missing (a 404 each) must fail only those fetches: under set -e a failed `wait` once
-// ended the whole Wiktionary query, so "Philosophy" lost the entries its lowercase spelling had.
-test("a source whose every spelling misses still returns the others' answer", () => {
-  const src = fs.readFileSync(script, "utf8")
-  assert.match(src, /wait "\$\{p\[@\]\}" \|\| true/)
-  assert.match(src, /wait "\$cpid" \|\| true/)
+// Every spelling of one form missing (a 404 each) must fail only those fetches: under set -e a failed
+// `wait` once ended the whole Wiktionary query, so "Philosophy" lost the entries its lowercase spelling
+// had. A fake curl, first on a copy's PATH, answers only the lowercase kaikki.org file and logs every URL.
+test("a spelling that misses costs only itself, and no URL is asked for twice in one lookup", () => {
+  const box = fs.mkdtempSync(path.join(os.tmpdir(), "wordtap-miss-"))
+  try {
+    for (const d of ["scripts", "providers", "data"]) fs.cpSync(path.join(root, d), path.join(box, d), { recursive: true })
+    for (const f of ["defaults.json", "manifest.json"]) fs.copyFileSync(path.join(root, f), path.join(box, f))
+    const bin = path.join(box, "bin"), log = path.join(box, "urls.log")
+    fs.mkdirSync(bin)
+    const entry = JSON.stringify({ word: "philosophy", lang: "English", pos: "noun", senses: [{ glosses: ["The love of wisdom."] }] })
+    const body = path.join(box, "philosophy.jsonl")
+    fs.writeFileSync(body, entry + "\n")
+    fs.writeFileSync(path.join(bin, "curl"), `#!/bin/bash
+url="$(sed -n 's/^url = "\\(.*\\)"$/\\1/p')"
+printf '%s\\n' "$url" >> ${JSON.stringify(log)}
+case "$url" in
+  */p/ph/philosophy.jsonl) cat ${JSON.stringify(body)}; printf '200' ;;
+  *) printf '\\n404' ;;
+esac
+`, { mode: 0o755 })
+    const dl = path.join(box, "scripts/dict-lookup")
+    fs.writeFileSync(dl, fs.readFileSync(dl, "utf8").replace(/^export PATH=/m, `export PATH=${bin}:`))
+    fs.mkdirSync(path.join(box, "config/wordtap"), { recursive: true })
+    fs.writeFileSync(path.join(box, "config/wordtap/config.json"), JSON.stringify({ sources: ["wiktionary", "webster1913"] }))
+    const r = spawnSync("bash", [dl], { encoding: "utf8", timeout: 20000, env: { ...process.env,
+      XDG_CONFIG_HOME: path.join(box, "config"), XDG_CACHE_HOME: path.join(box, "cache"), WORDTAP_QUERY: "Philosophy", WORDTAP_ONLINE: "1" } })
+    assert.equal(r.status, 0, r.stderr)
+    const out = JSON.parse(r.stdout)
+    const wikt = out.sections.find((x) => x.id === "wiktionary")
+    assert.ok(wikt && wikt.entries.some((e) => /love of wisdom/.test(e.text)), "the lowercase spelling's entry survives the cased misses")
+    const urls = fs.readFileSync(log, "utf8").trim().split("\n")
+    assert.ok(urls.some((u) => u.endsWith("/P/Ph/Philosophy.jsonl")), "the cased spelling was tried")
+    assert.deepEqual(urls.filter((u, i) => urls.indexOf(u) !== i), [], "a URL asked for twice")
+  } finally { fs.rmSync(box, { recursive: true, force: true }) }
 })

@@ -54,7 +54,7 @@ test("the popup sends a confirmed lookup only through searchOnline; every other 
   assert.equal((qml.match(/WORDTAP_ONLINE/g) || []).length, 1)
   assert.match(qml, /env\.WORDTAP_ONLINE = mode === "1" \|\| mode === "auto" \? mode : null/)
   // Two callers of _env: the lookup ("1" only when confirmed, else "auto") and the offline preview.
-  assert.deepEqual(qml.match(/_env\([^)]*\)/g).filter((c) => c !== "_env(mode)"), ['_env(root._pendingOnline ? "1" : "auto")', "_env(null)"])
+  assert.deepEqual(qml.match(/_env\([^)]*\)/g).filter((c) => c !== "_env(mode)"), ["_env(root._pendingMode)", "_env(null)"])
   assert.match(qml, /var env = \(\{ WORDTAP_QUERY: root\._pending, WORDTAP_ONLY: null, WORDTAP_ACCENT_RETRY: null, WORDTAP_SETSID: null \}\)/)
   const online = qml.match(/runLookup\([^)]*,\s*true\)/g) || []
   assert.deepEqual(online, ["runLookup(root.query, true)"])
@@ -97,7 +97,9 @@ test("WORDTAP_ONLINE=auto goes online only while the config, read on that lookup
 
 test("the popup passes auto for every lookup it was not asked to send, and keeps no consent of its own", () => {
   const qml = read("WordTap.qml")
-  assert.match(qml, /lookupProc\.environment = _env\(root\._pendingOnline \? "1" : "auto"\)/)
-  assert.match(qml, /root\._pendingOnline = online === true\n/)
+  assert.match(qml, /lookupProc\.environment = _env\(root\._pendingMode\)/)
+  assert.match(qml, /root\._pendingMode = online === true \? "1" : \(online === "offline" \? "" : "auto"\)/)
+  // Typing looks up on every pause: those lookups stay offline whatever the config says.
+  assert.match(qml, /onTriggered: \{\s*if \(searchField\.text\.trim\(\)\.length > 0\) root\.runLookup\(searchField\.text, "offline"\)/)
   assert.doesNotMatch(qml, /searchOnline\(\)\s*\}\)/, "no automatic second, confirmed pass")
 })

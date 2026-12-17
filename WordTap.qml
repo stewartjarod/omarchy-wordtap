@@ -248,7 +248,7 @@ Item {
   readonly property int lookupTimeoutMs: 10000
   readonly property int maxOutputChars: 2000000
 
-  property bool _pendingOnline: false
+  property string _pendingMode: "auto"  // "1" confirmed, "auto" dict-lookup decides, "" offline
 
   // Look q up. online: also ask the configured online sources; only searchOnline passes it.
   // A hint from the last answer: the user turned confirmation off ("confirmOnline": false), so a
@@ -256,10 +256,12 @@ Item {
   // lookup goes online is decided by dict-lookup, from the config as it is at that moment.
   property bool autoOnline: false
 
-  // online: true only from searchOnline (the user confirmed). Anything else passes "auto".
+  // online: true only from searchOnline (the user confirmed); "offline" for the lookups typing runs
+  // on every pause, so a half-typed word never leaves the machine. Anything else (a tap, the
+  // hotkey, Enter) passes "auto", which goes online only if the user turned confirmation off.
   function runLookup(q, online) {
     root._pending = q
-    root._pendingOnline = online === true
+    root._pendingMode = online === true ? "1" : (online === "offline" ? "" : "auto")
     root.loading = true
     if (lookupProc.running) root._relaunch = true
     else _launch()
@@ -293,12 +295,12 @@ Item {
     if (root._pending.trim().length === 0) { root.loading = false; return }
     // Absolute interpreter path: never resolve `bash` through an inherited PATH. The query goes in the
     // environment, which only this user can read; any local user can read a command line.
-    lookupProc.environment = _env(root._pendingOnline ? "1" : "auto")
+    lookupProc.environment = _env(root._pendingMode)
     lookupProc.command = ["/usr/bin/bash", root.scriptPath]
     watchdog.restart()
     lookupProc.running = true
     // Going online takes a second; the offline answer takes a fraction of one. Show it meanwhile.
-    if ((root._pendingOnline || root.autoOnline) && !previewProc.running) {
+    if ((root._pendingMode === "1" || (root._pendingMode === "auto" && root.autoOnline)) && !previewProc.running) {
       previewProc.environment = _env(null)
       previewProc.command = lookupProc.command
       previewProc.running = true
@@ -371,6 +373,7 @@ Item {
       root.loading = false
       root.result = root.emptyResult()
       if (lookupProc.running) lookupProc.running = false
+      if (previewProc.running) previewProc.running = false
     }
   }
 
@@ -621,7 +624,7 @@ Item {
             id: debounce
             interval: 250
             onTriggered: {
-              if (searchField.text.trim().length > 0) root.runLookup(searchField.text)
+              if (searchField.text.trim().length > 0) root.runLookup(searchField.text, "offline")
               else { root.result = root.emptyResult(); root.loading = false }
             }
           }
