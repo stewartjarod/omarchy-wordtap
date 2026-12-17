@@ -55,6 +55,7 @@ import importlib.machinery, importlib.util, json, os, sys
 loader = importlib.machinery.SourceFileLoader("tapwatch", sys.argv[1])
 spec = importlib.util.spec_from_loader("tapwatch", loader)
 m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+m.LOGINCTL = "loginctl"   # the stub on PATH below, instead of /usr/bin/loginctl
 print(json.dumps(m.session_active()))
 `
     // body: the fake loginctl's shell script; "none" leaves no loginctl on PATH at all.
@@ -92,6 +93,7 @@ d = tempfile.mkdtemp(); pad = os.path.join(d, "event0"); os.mkfifo(pad)
 writer = os.open(pad, os.O_RDWR | os.O_NONBLOCK)   # keeps the FIFO open, so reads never see EOF
 answers = iter(plan["active"])
 m.session_active = lambda: next(answers, "n") == "y"
+m.screen_locked = lambda: plan.get("locked", False)
 m.find_pads = lambda names: [pad]
 m.RESCAN_S = 0
 fired, opened, closed, jobs = [], [], [], []
@@ -167,6 +169,11 @@ test("a tap in the active session looks the word up", () => {
   assert.deepEqual(result, { fired: 1, opened: 1, closed: 0 })
 })
 
+test("a tap while the screen is locked does nothing", () => {
+  const { result } = watch({ active: ["y", "y"], loops: 1, taps: 1, locked: true })
+  assert.equal(result.fired, 0)
+})
+
 // A tap while a lookup still runs does nothing: one lookup at a time, whatever the cooldown.
 // When the watcher exits it stops the lookup it started (SIGTERM to its process group).
 test("one lookup at a time, and the watcher stops it when it exits", () => {
@@ -205,4 +212,37 @@ print(json.dumps({"all": m.find_pads([]), "apple": m.find_pads(["apple"]),
     apple: ["/dev/input/event0"],
     keyboard: [],
   })
+})
+
+// A tap on the lock screen does nothing: no screenshot, no selection read, no card behind the lock.
+test("screen_locked lets a tap through only when the compositor confirms it is unlocked", () => {
+  const fs = require("fs"), os = require("os")
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "wordtap-lock-"))
+  try {
+    const probe = `
+import importlib.machinery, importlib.util, json, sys
+loader = importlib.machinery.SourceFileLoader("tapwatch", sys.argv[1])
+spec = importlib.util.spec_from_loader("tapwatch", loader)
+m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+m.LOCK_HELPER, m.HYPRCTL = sys.argv[2], sys.argv[3]
+print(json.dumps(m.screen_locked()))
+`
+    const helper = path.join(bin, "locked"), hypr = path.join(bin, "hyprctl")
+    const run = (helperBody, hyprBody) => {
+      fs.rmSync(helper, { force: true }); fs.rmSync(hypr, { force: true })
+      if (helperBody !== null) fs.writeFileSync(helper, `#!/bin/sh\n${helperBody}\n`, { mode: 0o755 })
+      if (hyprBody !== null) fs.writeFileSync(hypr, `#!/bin/sh\n${hyprBody}\n`, { mode: 0o755 })
+      return JSON.parse(execFileSync("/usr/bin/python3", ["-I", "-B", "-c", probe, script, helper, hypr], { encoding: "utf8" }))
+    }
+    assert.equal(run("exit 1", null), false, "helper: unlocked")
+    assert.equal(run("exit 0", null), true, "helper: locked")
+    assert.equal(run("exit 2", null), true, "helper: undetermined")
+    assert.equal(run("exec /usr/bin/sleep 10", null), true, "helper hangs")
+    const mons = (b) => `echo '${JSON.stringify(b.map((x) => ({ solitaryBlockedBy: x })))}'`
+    assert.equal(run(null, mons([["WINDOWS"], []])), false, "no helper, hyprctl: unlocked")
+    assert.equal(run(null, mons([["LOCK"]])), true, "no helper, hyprctl: locked")
+    assert.equal(run(null, mons([["WORKSPACE"]])), true, "no helper, hyprctl: undetermined")
+    assert.equal(run(null, "exit 1"), true, "no helper, hyprctl fails")
+    assert.equal(run(null, null), true, "neither")
+  } finally { fs.rmSync(bin, { recursive: true, force: true }) }
 })
