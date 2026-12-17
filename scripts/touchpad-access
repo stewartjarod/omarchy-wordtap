@@ -12,7 +12,6 @@
 set -euo pipefail
 
 rule_file=/etc/udev/rules.d/70-wordtap-touchpad-uaccess.rules
-rule='SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHPAD}=="1", TAG+="uaccess"'
 
 touchpads() {
   local ev dev
@@ -34,17 +33,50 @@ status() {
   (( ok == n ))
 }
 
+# The only thing that runs as root, written out in full in the pkexec command line: its text,
+# including the rule it writes, is fixed here and nothing from stdin, the environment or the caller
+# goes into the file. Its one argument is the action ("enable" or "disable"). It never overwrites
+# or deletes a file at that path unless the file holds exactly this rule; anything else there is
+# left alone and reported.
+privileged() {
+  # shellcheck disable=SC2016  # the expansions happen in the root shell, on purpose
+  pkexec /bin/sh -c 'set -eu
+PATH=/usr/bin:/bin
+f=/etc/udev/rules.d/70-wordtap-touchpad-uaccess.rules
+rule() {
+  cat <<\RULE
+# Word Tap: let the active seat user read touchpads (three-finger tap lookup).
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHPAD}=="1", TAG+="uaccess"
+RULE
+}
+ours() { [ -f "$f" ] && [ ! -L "$f" ] && rule | cmp -s - "$f"; }
+case "$1" in
+  enable)
+    if ours; then
+      :
+    elif [ -e "$f" ] || [ -L "$f" ]; then
+      echo "touchpad-access: $f already exists with other content; not touching it" >&2; exit 3
+    else
+      t=$(mktemp /etc/udev/rules.d/.wordtap-touchpad.XXXXXX)
+      rule >"$t"; chmod 644 "$t"; mv -f "$t" "$f"
+    fi ;;
+  disable)
+    if ours; then
+      rm -f "$f"
+    elif [ -e "$f" ] || [ -L "$f" ]; then
+      echo "touchpad-access: $f is not the Word Tap rule; not removing it" >&2; exit 3
+    else
+      exit 0
+    fi ;;
+  *) exit 2 ;;
+esac
+udevadm control --reload
+udevadm trigger --subsystem-match=input --action=change' touchpad-access "$1"
+  if [[ "$1" == enable ]]; then sleep 1; status; else echo "Word Tap rule removed ($rule_file)"; fi
+}
+
 case "${1:-status}" in
   status) status ;;
-  enable)
-    printf '# Word Tap: let the active seat user read touchpads (three-finger tap lookup).\n%s\n' "$rule" |
-      pkexec sh -c "cat > '$rule_file' && chmod 644 '$rule_file' && udevadm control --reload && udevadm trigger --subsystem-match=input --action=change"
-    sleep 1
-    status
-    ;;
-  disable)
-    pkexec sh -c "rm -f '$rule_file' && udevadm control --reload && udevadm trigger --subsystem-match=input --action=change"
-    echo "removed $rule_file"
-    ;;
+  enable|disable) privileged "$1" ;;
   *) echo "usage: ${0##*/} [status|enable|disable]" >&2; exit 2 ;;
 esac
