@@ -171,9 +171,12 @@ live in the plugin's `defaults.json`.
   by keegan-sucks (MIT).
 - Webster's Revised Unabridged Dictionary (1913), public domain, from the Project Gutenberg text of
   [Webster's Unabridged Dictionary](https://www.gutenberg.org/ebooks/29765) (ebook #29765, under the
-  Project Gutenberg License). `tools/build-webster-db.sh` rebuilds the bundled database from that one
-  file, pinned by SHA-256, with our own parser (`tools/build-webster-db.py`); no other dictionary
-  data or code is used.
+  Project Gutenberg License). The bytes are Project Gutenberg's own plain-text file,
+  `https://www.gutenberg.org/cache/epub/29765/pg29765.txt` (the same file on its mirror
+  `gutenberg.pglaf.org`, as updated 2025-07-06), and `tools/build-webster-db.sh` pins them by SHA-256
+  (`86fb9c28c32008ea288ca4bcf34f4f0d3d11ccf9e0898294d98b73671497f1d3`): it refuses any other bytes. It
+  rebuilds the bundled database from that one file with our own parser (`tools/build-webster-db.py`);
+  no other dictionary data or code is used.
 - Wiktionary and Wikipedia content is CC BY-SA 4.0; Wiktionary data via Kaikki.org (Tatu Ylonen,
   wiktextract).
 
