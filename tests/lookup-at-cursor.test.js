@@ -10,6 +10,8 @@ const root = path.join(__dirname, "..")
 const os = require("os")
 const fs = require("fs")
 const latin = path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local/share"), "wordtap/tessdata/Latin.traineddata")
+// The model is used only with the stamp scripts/ocr-accents writes after verifying it.
+const latinReady = fs.existsSync(latin) && fs.existsSync(path.join(path.dirname(latin), "Latin.verified"))
 const have = (cmd) => spawnSync("sh", ["-c", `command -v ${cmd}`]).status === 0
 const skip = !(have("tesseract") && have("magick")) && "needs tesseract and imagemagick"
 
@@ -61,7 +63,7 @@ test("accents.png: an accented phrase, read without its accent, still matches", 
   assert.equal(tap("accents.png", at.Limoges, "Hôtel de Ville"), "Limoges")
 })
 
-test("german.png: with the Latin-script model, taps keep umlauts and ß", { skip: skip || (!fs.existsSync(latin) && "needs scripts/ocr-accents enable") }, () => {
+test("german.png: with the Latin-script model, taps keep umlauts and ß", { skip: skip || (!latinReady && "needs scripts/ocr-accents enable") }, () => {
   const at = { schön: [115, 9], grün: [213, 10], Brücke: [296, 8], Fluß: [392, 8], Wetter: [55, 8] }
   for (const [w, xy] of Object.entries(at)) assert.equal(tap("german.png", xy), w)
 })
@@ -74,7 +76,7 @@ function staged(shot, [x, y]) {
   assert.equal(r.status, 0, r.stderr)
   return r.stdout.trim().split("\n")
 }
-const haveLatin = skip || (!fs.existsSync(latin) && "needs scripts/ocr-accents enable")
+const haveLatin = skip || (!latinReady && "needs scripts/ocr-accents enable")
 
 test("staged: a plain word is sent once", { skip: haveLatin }, () => {
   assert.deepEqual(staged("light-mono.png", [399, 9]), ["moved"])

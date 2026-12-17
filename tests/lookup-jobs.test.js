@@ -22,7 +22,9 @@ function sandbox({ grim, tesseract = "real", deadline = DEADLINE }) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), "wordtap-jobs-"))
   for (const sub of ["scripts", "bin", "log", "run", "tmp", "cfg", "data"]) fs.mkdirSync(path.join(d, sub), { mode: 0o700 })
   const src = fs.readFileSync(path.join(root, "scripts/lookup-at-cursor"), "utf8")
-  fs.writeFileSync(path.join(d, "scripts/lookup-at-cursor"), src.replace(/^DEADLINE=\d+/m, `DEADLINE=${deadline}`), { mode: 0o755 })
+  fs.writeFileSync(path.join(d, "scripts/lookup-at-cursor"), src.replace(/^DEADLINE=\d+/m, `DEADLINE=${deadline}`)
+    .replace(/^export PATH=.*$/m, `export PATH=${path.join(d, "bin")}:/usr/bin:/bin`)
+    .replace(/^LOCK_HELPER=.*$/m, `LOCK_HELPER=${path.join(d, "no-lock-helper")}`), { mode: 0o755 })
   const sh = (name, body) => fs.writeFileSync(path.join(d, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
   sh("scripts/summon", `printf '%s\\n' "\${1:-handoff}" >>"$WT_LOG/summon"; [ $# -eq 0 ] && cat >/dev/null; exit 0`)
   sh("bin/hyprctl", `case "$1" in
@@ -147,5 +149,57 @@ test("a lookup that finishes returns at once and leaves nothing running", { skip
     assert.equal(box.log("summon").length, 2, "then the word, or the card taken down")
     assert.deepEqual(inSession(r.pid), [], "no helper or timer outlives the lookup")
     assert.deepEqual(fs.readdirSync(box.env.TMPDIR), [])
+  } finally { box.done() }
+})
+
+// The Latin-script model is loaded only when its stamp from scripts/ocr-accents still matches the file.
+test("an unverified or replaced Latin model is never loaded", { skip: skipOcr }, () => {
+  const box = sandbox({ grim: "shot" })
+  try {
+    const dir = path.join(box.d, "data/wordtap/tessdata")
+    fs.mkdirSync(dir, { recursive: true })
+    const model = path.join(dir, "Latin.traineddata")
+    fs.writeFileSync(model, "not a model")
+    fs.writeFileSync(path.join(box.d, "bin/tesseract"),
+      `#!/bin/sh\ncase "$*" in *Latin*) echo latin >>"$WT_LOG/latin" ;; esac\nexec /usr/bin/tesseract "$@"\n`, { mode: 0o755 })
+    run(box)
+    assert.deepEqual(box.log("latin"), [], "no stamp: not loaded")
+    const st = fs.statSync(model)
+    const stamp = path.join(dir, "Latin.verified")
+    fs.writeFileSync(stamp, `${st.size} ${Math.floor(st.mtimeMs / 1000)} ${st.ino} deadbeef\n`)
+    run(box)
+    assert.ok(box.log("latin").length > 0, "a matching stamp: loaded")
+    fs.writeFileSync(model, "swapped model!")   // same path, different size and mtime
+    fs.rmSync(path.join(box.d, "log/latin"), { force: true })
+    run(box)
+    assert.deepEqual(box.log("latin"), [], "replaced after verification: not loaded")
+  } finally { box.done() }
+})
+
+test("a lookup on the lock screen reads nothing", { skip }, () => {
+  const box = sandbox({ grim: "shot" })
+  try {
+    fs.writeFileSync(path.join(box.d, "bin/hyprctl"), `#!/bin/sh
+case "$1" in
+  cursorpos) echo "400, 40" ;;
+  monitors) echo '[{"x":0,"y":0,"width":1920,"height":1080,"scale":1,"transform":0,"solitaryBlockedBy":["LOCK"]}]' ;;
+esac
+`, { mode: 0o755 })
+    run(box)
+    assert.deepEqual(box.log("grim"), [])
+    assert.deepEqual(box.log("summon"), [])
+  } finally { box.done() }
+})
+
+test("the screenshot and OCR files live under $XDG_RUNTIME_DIR and are gone afterwards", { skip: skipOcr }, () => {
+  const box = sandbox({ grim: "shot" })
+  try {
+    fs.writeFileSync(path.join(box.d, "bin/grim"),
+      `#!/bin/sh\necho $$ >>"$WT_LOG/grim"; echo "$3" >>"$WT_LOG/shotpath"; cat >/dev/null; cp "${path.join(__dirname, "fixtures/phrase/light-mono.png")}" "$3"\n`, { mode: 0o755 })
+    run(box)
+    const [shot] = box.log("shotpath")
+    assert.ok(shot && shot.startsWith(path.join(box.d, "run/wordtap/shot.")), shot)
+    assert.deepEqual(fs.readdirSync(path.join(box.d, "run/wordtap")).filter((f) => f !== "lookup.lock"), [])
+    assert.deepEqual(fs.readdirSync(path.join(box.d, "tmp")), [])
   } finally { box.done() }
 })
