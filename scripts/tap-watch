@@ -31,6 +31,10 @@ RESCAN_S = 3   # how often to re-read the config, look for touchpads and ask log
 # lookup-at-cursor stops itself, and everything it started, at its own 15 s deadline. One still
 # running past this one is killed with its whole process group.
 JOB_DEADLINE_S = 20
+# Helpers by absolute path, never through an inherited PATH.
+LOGINCTL = "/usr/bin/loginctl"
+HYPRCTL = "/usr/bin/hyprctl"
+LOCK_HELPER = "/usr/share/omarchy/bin/omarchy-hyprland-session-locked"
 
 EV_KEY, EV_ABS = 0x01, 0x03
 BTN_LEFT, BTN_RIGHT, BTN_MIDDLE = 0x110, 0x111, 0x112
@@ -193,11 +197,32 @@ def session_active():
     XDG_SESSION_ID, logind's "auto" is the caller's session, else this user's display session."""
     sid = os.environ.get("XDG_SESSION_ID") or "auto"
     try:
-        r = subprocess.run(["loginctl", "show-session", sid, "-p", "Active", "--value"],
+        r = subprocess.run([LOGINCTL, "show-session", sid, "-p", "Active", "--value"],
                            capture_output=True, text=True, timeout=2, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         return False
     return r.returncode == 0 and r.stdout.strip() == "yes"
+
+
+def screen_locked():
+    """True unless the compositor confirms the screen is not locked: a tap on the lock screen must not
+    capture the screen, read the selection or leave a card behind. Omarchy's helper exits 0 locked,
+    1 unlocked, 2 undetermined; only 1 lets a tap through. Without the helper (older Omarchy), the
+    same test it makes: Hyprland lists LOCK among the reasons a monitor cannot go solitary."""
+    try:
+        if os.access(LOCK_HELPER, os.X_OK):
+            r = subprocess.run([LOCK_HELPER], capture_output=True, timeout=2, stdin=subprocess.DEVNULL)
+            return r.returncode != 1
+        r = subprocess.run([HYPRCTL, "-j", "monitors"], capture_output=True, text=True, timeout=2,
+                           stdin=subprocess.DEVNULL)
+        if r.returncode != 0:
+            return True
+        blockers = [m.get("solitaryBlockedBy") or [] for m in json.loads(r.stdout)]
+        if not blockers or any("LOCK" in b for b in blockers):
+            return True
+        return all("WORKSPACE" in b for b in blockers)   # nothing readable: undetermined
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+        return True
 
 
 def launch():
@@ -300,6 +325,9 @@ def main():
                                 drop(path)
                             last_scan = 0.0
                             break
+                        if screen_locked():
+                            log("tap ignored: the screen is locked")
+                            continue
                         if job is not None and job.poll() is None:
                             log("tap ignored: a lookup is still running")
                             continue
