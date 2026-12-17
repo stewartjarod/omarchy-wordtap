@@ -22,29 +22,45 @@ function sandbox(sources, fn) {
   try { fn(run, path.join(cache, "wordtap", "result")) } finally { fs.rmSync(root, { recursive: true, force: true }) }
 }
 
-test("a found answer is cached privately and served again unchanged", () => sandbox(["webster1913"], (run, dir) => {
-  const a = run("dictionary")
-  assert.equal(a.found, true)
-  const files = fs.readdirSync(dir).filter((f) => !f.startsWith("."))
-  assert.equal(files.length, 1)
-  assert.equal(fs.statSync(path.join(dir, files[0])).mode & 0o777, 0o600)
-  assert.deepEqual(run("dictionary"), a)
+// The query may be a highlighted password: nothing derived from it is kept on disk.
+test("a lookup leaves nothing derived from the query on disk", () => sandbox(["webster1913"], (run, dir) => {
+  const cache = path.dirname(dir)
+  const rt = fs.mkdtempSync(path.join(os.tmpdir(), "wordtap-rt-"))
+  try {
+    for (const q of ["dictionary", "qwertyzzxx"]) run(q, { XDG_RUNTIME_DIR: rt })
+    assert.deepEqual(fs.readdirSync(cache).filter((f) => !f.startsWith(".")), ["webster1913.sqlite"])
+    assert.deepEqual(fs.readdirSync(path.join(rt, "wordtap")), [], "the work directory is removed")
+  } finally { fs.rmSync(rt, { recursive: true, force: true }) }
 }))
 
-test("a miss is never cached", () => sandbox(["webster1913"], (run, dir) => {
-  assert.equal(run("qwertyzzxx").found, false)
-  assert.equal(fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => !f.startsWith(".")).length : 0, 0)
+test("caches written by older versions are deleted", () => sandbox(["webster1913"], (run, dir) => {
+  const cache = path.dirname(dir)
+  for (const sub of ["kaikki", "wikipedia", "suggest", "result"]) {
+    fs.mkdirSync(path.join(cache, sub), { recursive: true })
+    fs.writeFileSync(path.join(cache, sub, "abc"), "{}")
+  }
+  fs.writeFileSync(path.join(cache, ".pruned"), "")
+  run("dictionary")
+  assert.deepEqual(fs.readdirSync(cache).sort(), ["webster1913.sqlite"])
 }))
+
+// One lookup at a time is bounded: it leads its own process group, so the popup's watchdog (SIGTERM)
+// and the deadline stop every helper it started, not just the shell.
+test("dict-lookup runs in its own process group under a deadline", () => {
+  const src = fs.readFileSync(script, "utf8")
+  assert.match(src, /exec "\$SETSID" -- \/usr\/bin\/bash "\$\{BASH_SOURCE\[0\]\}"/)
+  assert.match(src, /trap stop_group EXIT/)
+  assert.match(src, /trap 'exit 143' TERM INT HUP/)
+  assert.match(src, /kill -TERM -- "-\$\$"/)
+  assert.match(src, /readonly DEADLINE=8/)
+  assert.doesNotMatch(src, /^\s*wait\s*$/m, "a bare wait also waits for the deadline timer")
+  const qml = fs.readFileSync(path.join(__dirname, "..", "WordTap.qml"), "utf8")
+  assert.match(qml, /lookupTimeoutMs: 10000/)
+})
 
 test("WORDTAP_ONLY narrows the configured sources and never adds one", () => sandbox(["webster1913"], (run) => {
   assert.deepEqual(run("dictionary", { WORDTAP_ONLY: "webster1913" }).sections.map((s) => s.id), ["webster1913"])
   const none = run("dictionary", { WORDTAP_ONLY: "wiktionary" })
   assert.equal(none.found, false)
   assert.deepEqual(none.sections, [])
-}))
-
-test("the cache is keyed by the source list", () => sandbox(["webster1913"], (run, dir) => {
-  run("dictionary")
-  run("dictionary", { WORDTAP_ONLY: "webster1913" })   // same list: same key
-  assert.equal(fs.readdirSync(dir).filter((f) => !f.startsWith(".")).length, 1)
 }))

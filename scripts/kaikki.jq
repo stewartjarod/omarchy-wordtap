@@ -52,17 +52,17 @@ def ipa: ([.sounds[]? | .ipa? // empty | select(type == "string" and length > 0 
 
 def senses:
   [.senses[]? | select((.tags // []) | index("no-gloss") | not) | .glosses[-1]? // empty]
-  | dedupe | .[:6];
+  | map(.[:500]) | dedupe | .[:6];
 
 ($ENV.WORDTAP_WORD // "") as $word
 | pick_lang as $recs
 | [ ($recs | map(parts) | first // empty | {headword: "Word parts", text: .}) ]
 + [ $recs[]
     | (senses) as $s | select($s | length > 0)
-    | {headword: ($word + " · " + (if english then "" else .lang + " " end) + .pos),
+    | {headword: (($word + " · " + (if english then "" else .lang + " " end) + .pos)[:200]),
        text: ([$s | to_entries[] | "\(.key + 1). \(.value)"] | join(" "))}
     + (ipa as $i | if $i then {ipa: $i} else {} end) ][:5]
-+ ( [ $recs[] | .etymology_text // empty | strip_tree($word) | select(length > 0) ] | dedupe as $e
++ ( [ $recs[] | .etymology_text // empty | strip_tree($word) | select(length > 0) | .[:2000] ] | dedupe | .[:3] as $e
     | [ range(0; $e|length) as $i
         | {headword: (if ($e|length) > 1 then "Etymology \($i + 1)" else "Etymology" end),
            text: $e[$i]} ] )
