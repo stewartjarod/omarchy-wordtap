@@ -75,6 +75,12 @@ Item {
   readonly property int cardWidth: Math.min(Style.space(560), panel.width - Style.gapsOut * 4)
   readonly property int cardHeight: Math.min(Style.space(620), panel.height - Style.gapsOut * 4)
   readonly property int senseFold: 3    // senses shown per part of speech before "more"
+  // What the open tab folds away, so the key legend offers only keys that do something there.
+  readonly property var _posBlocks: root.tab ? root.tab.blocks.filter(function (b) { return b.kind === "pos" || b.kind === "article" || b.kind === "plain" }) : []
+  readonly property int hiddenSenses: root._posBlocks.reduce(function (n, b) {
+    return n + Math.max(0, (b.senses || []).length - root.senseFold) }, 0)
+  readonly property bool hasNotes: root._posBlocks.some(function (b) { return (b.senses || []).some(function (x) { return !!x.note }) })
+  readonly property bool hasEtymology: !!root.tab && root.tab.blocks.some(function (b) { return b.kind === "etymology" })
 
   // Motion time, zero under the shell's reduced-motion setting. That helper arrived after the
   // minimum Omarchy version (4.0.4); without it, animations just run at full length. Looked up by
@@ -289,7 +295,13 @@ Item {
     root.resultSerial += 1
     if (r.found) rememberWord(r.word || r.query || "")
     if (root._pending && root._pending !== (r.query || "")) root._relaunch = true
-    else root.loading = false
+    else {
+      root.loading = false
+      // The user turned confirmation off ("confirmOnline": false): ask the online sources at once.
+      if (r.confirmOnline === false && !r.onlineUsed) Qt.callLater(function () {
+        if (root.onlineOffer && root.result.confirmOnline === false) root.searchOnline()
+      })
+    }
   }
 
   function _onResult(txt) {
@@ -786,9 +798,9 @@ Item {
                   readonly property bool hasNotes: modelData.senses.some(function (x) { return !!x.note })
                   visible: modelData.senses.length > root.senseFold || hasNotes
                   link: true
-                  label: root.showAllSenses ? "Show fewer"
+                  label: root.showAllSenses ? "Show fewer definitions"
                        : (modelData.senses.length > root.senseFold
-                          ? "Show " + (modelData.senses.length - root.senseFold) + " more"
+                          ? "Show " + (modelData.senses.length - root.senseFold) + " more definitions"
                           : "Show notes")
                   onClicked: root.showAllSenses = !root.showAllSenses
                 }
@@ -1033,10 +1045,19 @@ Item {
             anchors.rightMargin: Style.spacing.lg
             anchors.verticalCenter: parent.verticalCenter
             elide: Text.ElideRight
-            text: (root.typingArmed ? "" : "Click to type · ")
-              + (root.onlineOffer && root.typingArmed ? "Ctrl+Enter search online · " : "")
-              + (!root.tab ? "Enter look up · Esc"
-              : (root.view.tabs.length > 1 ? "Tab source · " : "Enter look up · ") + "Ctrl+E etymology · Ctrl+M senses · Esc")
+            text: {
+              var k = []
+              if (!root.typingArmed) k.push("Click to type")
+              if (root.onlineOffer && root.typingArmed) k.push("Ctrl+Enter search online")
+              if (root.view.tabs.length > 1) k.push("Tab next source")
+              else k.push("Enter look up")
+              if (root.tab && (root.hiddenSenses > 0 || root.hasNotes))
+                k.push("Ctrl+M " + (root.showAllSenses ? "fewer definitions"
+                  : (root.hiddenSenses > 0 ? root.hiddenSenses + " more definitions" : "notes")))
+              if (root.hasEtymology) k.push("Ctrl+E " + (root.showEtymology ? "hide" : "show") + " etymology")
+              k.push("Esc close")
+              return k.join(" · ")
+            }
             color: root.foreground
             opacity: 0.5
             font.family: root.fontFamily

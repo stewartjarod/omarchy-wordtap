@@ -397,6 +397,14 @@ for pid in "${providers[@]}"; do
   fi
 done
 online_used=false
+# "confirmOnline": false in config (default true) means the user chose to skip the confirmation:
+# the popup then asks for the online sources at once. Reported to the popup, which decides.
+confirm_online=true
+for f in "$defaults" "$user_config"; do
+  [[ -f "$f" && ! -L "$f" ]] || continue
+  v="$("$JQ" -r 'if .confirmOnline == false then "false" elif .confirmOnline == true then "true" else empty end' "$f" 2>/dev/null || true)"
+  [[ -n "$v" ]] && confirm_online="$v"
+done
 if [[ "${WORDTAP_ONLINE:-}" == 1 ]]; then
   [[ "$online_json" != '[]' ]] && online_used=true
 else
@@ -490,12 +498,13 @@ if [[ "$found" == false && "$online" == 1 && -z "${WORDTAP_ACCENT_RETRY:-}" && "
   && fixed="$(accent_fix "$cased_phrase")" \
   && out="$(WORDTAP_QUERY="$fixed" WORDTAP_ACCENT_RETRY=1 /usr/bin/bash "${BASH_SOURCE[0]}")" \
   && "$JQ" -e '.found' >/dev/null 2>&1 <<<"$out"; then
-  store_result "$(WT_Q="$raw_query" WT_ONLINE="$online_json" "$JQ" -c '.query = $ENV.WT_Q | .online = ($ENV.WT_ONLINE | fromjson) | .onlineUsed = true' <<<"$out")"
+  store_result "$(WT_Q="$raw_query" WT_ONLINE="$online_json" "$JQ" -c '.query = $ENV.WT_Q | .online = ($ENV.WT_ONLINE | fromjson) | .onlineUsed = true' <<<"$out")"   # confirmOnline comes from the retry
   exit 0
 fi
 
 final="$(printf '%s\n%s' "$sections" "$suggestions" | WT_Q="$raw_query" WT_WORD="$first" WT_ONLINE="$online_json" \
-  WT_USED="$online_used" "$JQ" -cs --argjson found "$found" \
+  WT_USED="$online_used" WT_CONFIRM="$confirm_online" "$JQ" -cs --argjson found "$found" \
   '{query:$ENV.WT_Q, word:$ENV.WT_WORD, found:$found, sections:.[0], suggestions:.[1],
-    online:($ENV.WT_ONLINE | fromjson), onlineUsed:($ENV.WT_USED == "true")}')"
+    online:($ENV.WT_ONLINE | fromjson), onlineUsed:($ENV.WT_USED == "true"),
+    confirmOnline:($ENV.WT_CONFIRM != "false")}')"
 store_result "$final"

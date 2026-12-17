@@ -59,3 +59,25 @@ test("the popup allows online lookups in one place only: searchOnline, behind th
   for (const f of ["scripts/lookup-at-cursor", "scripts/lookup-selection", "scripts/summon", "Service.qml"])
     assert.doesNotMatch(read(f), /WORDTAP_ONLINE/, f)
 })
+
+test("confirmation is on unless the user turns it off, and only then does the popup skip it", () => {
+  assert.equal(JSON.parse(read("defaults.json")).confirmOnline, true)
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "wordtap-confirm-"))
+  try {
+    fs.mkdirSync(path.join(home, "config/wordtap"), { recursive: true })
+    const run = (cfg) => {
+      fs.writeFileSync(path.join(home, "config/wordtap/config.json"), JSON.stringify(cfg))
+      const r = spawnSync("bash", [script], { encoding: "utf8", env: { ...process.env,
+        XDG_CONFIG_HOME: path.join(home, "config"), XDG_CACHE_HOME: path.join(home, "cache"), WORDTAP_QUERY: "dictionary", WORDTAP_ONLINE: "" } })
+      return JSON.parse(r.stdout)
+    }
+    assert.equal(run({ sources: ["webster1913", "wikipedia"] }).confirmOnline, true)
+    const off = run({ sources: ["webster1913", "wikipedia"], confirmOnline: false })
+    assert.equal(off.confirmOnline, false)
+    assert.equal(off.onlineUsed, false, "dict-lookup itself still never goes online without the flag")
+    assert.equal(run({ sources: ["webster1913"], confirmOnline: "no" }).confirmOnline, true, "only a real false turns it off")
+  } finally { fs.rmSync(home, { recursive: true, force: true }) }
+  const qml = read("WordTap.qml")
+  assert.match(qml, /if \(r\.confirmOnline === false && !r\.onlineUsed\)/)
+  assert.match(qml, /if \(root\.onlineOffer && root\.result\.confirmOnline === false\) root\.searchOnline\(\)/)
+})

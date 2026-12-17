@@ -16,7 +16,7 @@ you to confirm it. Themed to your Omarchy theme.
 - **Online sources, opt-in and confirmed.** Add `wiktionary` and/or `wikipedia` to `sources`
   (see Settings). The card then shows a "Search online for “…”" row naming the exact text and every
   host it would go to; press `Ctrl+Enter` or click it to send that text. A tap, a hotkey or typing
-  never sends anything by itself.
+  never sends anything by itself, unless you set `confirmOnline` to `false`.
   - **Wiktionary** (via [Kaikki.org](https://kaikki.org)'s machine-readable extracts): word parts
     (`un- + believable`), pronunciation (IPA), etymology, inflections followed to their lemma
     (`berries` also shows `berry`), proper nouns first for capitalised words (`Paris` the city
@@ -42,8 +42,8 @@ you to confirm it. Themed to your Omarchy theme.
 - Type into the search box to look up anything else. A card opened by a tap takes typing only after
   you click its search box, so keys still on their way to the app underneath are dropped, never
   shown or looked up. Keyboard: `Enter` look up, `Ctrl+Enter` search online (when offered),
-  `Tab` / `Shift+Tab` next / previous source (`Alt+1`…`Alt+9` jump to one), `Ctrl+E` etymology,
-  `Ctrl+M` all senses, `Ctrl+Shift+C` copy, `↑↓ PgUp PgDn` scroll, `Esc` clear / close.
+  `Tab` / `Shift+Tab` next / previous source (`Alt+1`…`Alt+9` jump to one), `Ctrl+E` etymology (when there is one),
+  `Ctrl+M` all definitions (shown only when some are folded away), `Ctrl+Shift+C` copy, `↑↓ PgUp PgDn` scroll, `Esc` clear / close.
 
 Requires Omarchy 4.0.4 or newer (`OMARCHY_MIN_VERSION`).
 
@@ -127,6 +127,7 @@ live in the plugin's `defaults.json`.
 | Setting | Default | What it does |
 |---|---|---|
 | `sources` | `["webster1913"]` | Sources shown, top to bottom. `webster1913` is bundled and offline. Add `wiktionary` (kaikki.org, en.wiktionary.org) and/or `wikipedia` (en.wikipedia.org) to be offered online lookups; each one is sent only when you confirm it on the card. |
+| `confirmOnline` | `true` | With an online source in `sources`, each lookup waits for `Ctrl+Enter` or a click on the "Search online" row. Set `false` to send every lookup, taps and selections included, to your online sources at once without asking. |
 | `history` | `false` | Keep your last 8 looked-up words and show them as "Recent" in the empty popup. Off by default because a lookup can be a highlighted password; only short words and phrases of letters are ever kept, never anything with digits or symbols. `scripts/history clear` forgets them. |
 | `ocrLanguages` | `["eng"]` | Tesseract languages that read the word under the pointer (at most four, run in parallel; the most confident reading wins). `"auto"` uses every installed pack. For accented Latin letters use `scripts/ocr-accents` instead; extra packs are for other scripts, e.g. `["eng", "rus"]`. |
 | `tap.enabled` | `true` | Turn the tap gesture off (hotkeys keep working). |
@@ -152,7 +153,8 @@ live in the plugin's `defaults.json`.
 - **Offline by default.** With the shipped settings nothing leaves the machine. With `wiktionary`
   or `wikipedia` in `sources`, the text on the card goes over HTTPS to the hosts named on its
   "Search online" row (kaikki.org and en.wiktionary.org for Wiktionary, en.wikipedia.org for
-  Wikipedia), and only when you press `Ctrl+Enter` or click that row (on a card a tap opened,
+  Wikipedia), and only when you press `Ctrl+Enter` or click that row, or at once for every lookup if
+  you set `confirmOnline` to `false` (on a card a tap opened,
   `Ctrl+Enter` works only once you click its search box). To find an entry, forms of that text go too: its base
   word (`running` → `run`), its lowercase and Title Case forms, the lemma Wiktionary names for an
   inflection, and, when nothing is found, the same letters with accents from Wiktionary's search. No account, no API key, no
