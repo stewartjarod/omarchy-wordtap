@@ -3,6 +3,7 @@
 #
 #   WORDTAP_QUERY="<word or phrase>" dict-lookup      (how the popup runs it)
 #   dict-lookup "<word or phrase>"                    (by hand)
+#   WORDTAP_ONLINE=1 dict-lookup "<word or phrase>"   (online sources too, if configured)
 #
 # Consults every source listed in `sources` (~/.config/wordtap/config.json,
 # else the plugin's defaults.json), in order, and prints a single
@@ -17,8 +18,16 @@
 #   "word":       "<normalized primary token>",
 #   "found":      true|false,
 #   "sections": [ { "id","name","entries":[ {"headword","text"} ] } ],
-#   "suggestions":[ "..." ]        // near matches, when the exact word is missing
+#   "suggestions":[ "..." ],       // near matches, when the exact word is missing
+#   "online":     [ {"id","name","hosts":[...]} ],   // configured online sources
+#   "onlineUsed": true|false       // whether they were consulted for this answer
 # }
+#
+# Offline unless asked: the online sources (Wiktionary via kaikki.org, its search on
+# en.wiktionary.org, Wikipedia) are consulted only when WORDTAP_ONLINE=1 is in the environment.
+# The popup sets it only when the user confirms, on a card that shows the exact text and every host
+# it would go to; a tap, a hotkey or typing never sends anything. Without it nothing here touches
+# the network (fetch_cached refuses too).
 #
 # The query may be a highlighted password or private message, so it and everything derived from it
 # (candidates, SQL, URLs, results) reach helpers only through stdin or the environment, never their
@@ -206,6 +215,7 @@ suggest_sqlite() {
 fetch_cached() {
   local sub="$1" ttl_days="$2" url="$3"
   local dir="$cache_dir/$sub" key file body tmp
+  [[ "${WORDTAP_ONLINE:-}" == 1 ]] || return 1   # never online unless the user asked (see the top)
   [[ -L "$cache_dir" || -L "$dir" ]] && return 1
   "$MKDIR" -p -- "$dir" 2>/dev/null && "$CHMOD" 700 -- "$cache_dir" "$dir" 2>/dev/null || true
   key="$(printf '%s' "$url" | "$SHA256SUM")"; file="$dir/${key%% *}"
@@ -341,11 +351,34 @@ if [[ -n "${WORDTAP_ONLY:-}" ]]; then
   [[ -n "${providers[*]:-}" ]] || fail_empty
 fi
 
+# The configured online sources, for the popup to name with their hosts before the user sends
+# anything. Then, unless WORDTAP_ONLINE=1, drop them: before the result-cache key, so an offline
+# answer is never stored as the online one.
+is_online_kind() { case "$1" in kaikki|wikipedia) return 0 ;; esac; return 1; }
+online_json='[]'
+declare -a offline_only=()
+for pid in "${providers[@]}"; do
+  [[ -n "$pid" && "$pid" != */* && -f "$plugin_dir/providers/$pid.json" ]] || continue
+  if is_online_kind "$("$JQ" -r '.kind // ""' "$plugin_dir/providers/$pid.json")"; then
+    online_json="$(printf '%s' "$online_json" | "$JQ" -c --slurpfile d "$plugin_dir/providers/$pid.json" \
+      '. + [$d[0] | {id, name: (.name // .id), hosts: (.hosts // [])}]')"
+  else
+    offline_only+=("$pid")
+  fi
+done
+online_used=false
+if [[ "${WORDTAP_ONLINE:-}" == 1 ]]; then
+  [[ "$online_json" != '[]' ]] && online_used=true
+else
+  providers=("${offline_only[@]:-}")
+  [[ -n "${providers[*]:-}" ]] || providers=()
+fi
+
 # The finished answer, kept for a few hours (the sources behind it keep their own, longer, caches).
 # Keyed on the query and the source list; only a found answer is kept, never a miss or a timeout.
 result_cache=""
 if [[ -z "${WORDTAP_ACCENT_RETRY:-}" ]]; then
-  key="$(printf '%s\n%s\n%s' "$raw_query" "${providers[*]:-}" "$("$JQ" -r .version "$plugin_dir/manifest.json" 2>/dev/null)" | "$SHA256SUM" | "$AWK" '{print $1}')"
+  key="$(printf '%s\n%s\n%s\n%s' "$raw_query" "${providers[*]:-}" "$online_json" "$("$JQ" -r .version "$plugin_dir/manifest.json" 2>/dev/null)" | "$SHA256SUM" | "$AWK" '{print $1}')"
   result_cache="$cache_dir/result"
   if [[ -d "$cache_dir" && ! -L "$cache_dir" && -d "$result_cache" && ! -L "$result_cache" && -f "$result_cache/$key" && ! -L "$result_cache/$key" ]] \
     && [[ -n "$("$FIND" "$result_cache/$key" -mmin -360 2>/dev/null)" ]]; then
@@ -422,16 +455,19 @@ found=false; [[ "$any_found" == 1 ]] && found=true
 online=0
 for pid in "${providers[@]}"; do
   [[ -n "$pid" && "$pid" != */* && -f "$plugin_dir/providers/$pid.json" ]] || continue
-  case "$("$JQ" -r '.kind // ""' "$plugin_dir/providers/$pid.json")" in kaikki|wikipedia) online=1 ;; esac
+  # The accent search is Wiktionary's own (en.wiktionary.org), so only with that source.
+  case "$("$JQ" -r '.kind // ""' "$plugin_dir/providers/$pid.json")" in kaikki) online=1 ;; esac
 done
 if [[ "$found" == false && "$online" == 1 && -z "${WORDTAP_ACCENT_RETRY:-}" && "$cased_phrase" != *[![:ascii:]]* ]] \
   && fixed="$(accent_fix "$cased_phrase")" \
   && out="$(WORDTAP_QUERY="$fixed" WORDTAP_ACCENT_RETRY=1 /usr/bin/bash "${BASH_SOURCE[0]}")" \
   && "$JQ" -e '.found' >/dev/null 2>&1 <<<"$out"; then
-  store_result "$(WT_Q="$raw_query" "$JQ" -c '.query = $ENV.WT_Q' <<<"$out")"
+  store_result "$(WT_Q="$raw_query" WT_ONLINE="$online_json" "$JQ" -c '.query = $ENV.WT_Q | .online = ($ENV.WT_ONLINE | fromjson) | .onlineUsed = true' <<<"$out")"
   exit 0
 fi
 
-final="$(printf '%s\n%s' "$sections" "$suggestions" | WT_Q="$raw_query" WT_WORD="$first" "$JQ" -cs --argjson found "$found" \
-  '{query:$ENV.WT_Q, word:$ENV.WT_WORD, found:$found, sections:.[0], suggestions:.[1]}')"
+final="$(printf '%s\n%s' "$sections" "$suggestions" | WT_Q="$raw_query" WT_WORD="$first" WT_ONLINE="$online_json" \
+  WT_USED="$online_used" "$JQ" -cs --argjson found "$found" \
+  '{query:$ENV.WT_Q, word:$ENV.WT_WORD, found:$found, sections:.[0], suggestions:.[1],
+    online:($ENV.WT_ONLINE | fromjson), onlineUsed:($ENV.WT_USED == "true")}')"
 store_result "$final"
